@@ -1,6 +1,6 @@
 # LTW3 — Hệ thống lớp học và thi trắc nghiệm
 
-Backend được chia thành các Spring Boot service, mỗi service kết nối một database MySQL riêng. Cấu hình đang dùng Java 17+, Maven và Spring Boot 4.2.
+Backend được chia thành các Spring Boot service, mỗi service kết nối một database MySQL riêng. Cấu hình đang dùng Java 25, Maven và Spring Boot 4.2.
 
 ## Chia phần cho hai người
 
@@ -30,7 +30,7 @@ Mỗi service có `pom.xml`, class `*Application.java` để khởi động và 
 
 ## Chuẩn bị và chạy
 
-1. Cài Java 17 trở lên, Maven 3.6.3 trở lên và MySQL/MariaDB.
+1. Cài Java 25 trở lên, Maven 3.6.3 trở lên và MySQL/MariaDB.
 2. Chạy file SQL của người phụ trách trong MySQL Workbench.
 3. Từ thư mục gốc, chạy từng service bằng Maven:
 
