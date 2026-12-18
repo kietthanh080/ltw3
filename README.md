@@ -1,45 +1,67 @@
 # LTW3 — Hệ thống lớp học và thi trắc nghiệm
 
-Backend được chia thành các Spring Boot service, mỗi service kết nối một database MySQL riêng. Cấu hình đang dùng Java 17+, Maven và Spring Boot 4.2.
+Backend được gộp thành **3 Spring Boot service chính**, mỗi service kết nối một database MySQL riêng (tổng cộng 22 bảng). Cấu hình đang dùng Java 25, Maven và Spring Boot 4.2.
 
 ## Chia phần cho hai người
 
-| Người | Service | Database | Bảng |
-|---|---|---|---:|
-| 1 | `auth-user-service` | `auth_db` | Tài khoản, vai trò, refresh token |
-| 1 | `classroom-learning-service` | `learning_db` | Môn học, lớp, bài học, lịch, bài tập |
-| 2 | `question-bank-service` | `question_bank_db` | Ngân hàng câu hỏi, đề mẫu |
-| 2 | `exam-service` | `exam_db` | Lịch thi, lượt thi, câu trả lời, câu sai, đánh dấu, phiên thi, xếp hạng |
-| 2 | `analytics-notification-service` | `analytics_db` | Thống kê chuyên đề, thông báo |
+| Người | Service | Cổng | Database | Bảng |
+|---|---|---:|---|---:|
+| 1 | `auth-user-service` | `8081` | `auth_db` | Tài khoản, vai trò, refresh token (3 bảng) |
+| 1 | `classroom-learning-service` | `8082` | `learning_db` | Môn học, lớp, thành viên, chương, bài học, tiến độ, lịch học, bài tập (8 bảng) |
+| 2 | `exam-service` | `8083` | `exam_db` | Ngân hàng câu hỏi, đề mẫu, lịch thi, lượt thi, câu trả lời, câu sai, đánh dấu, phiên thi, xếp hạng, thống kê chuyên đề, thông báo (11 bảng) |
 
-Mỗi người có thể làm phần mình trên máy riêng. Cơ sở dữ liệu không tự đồng bộ giữa hai máy; mỗi người chạy script SQL được giao trong [`database/`](database/README.md).
+Mỗi người có thể làm phần mình trên máy riêng. Cơ sở dữ liệu không tự đồng bộ giữa hai máy; mỗi người chạy script SQL được giao trong [`database/`](database/README.md). Cả hai script đã kèm bộ dữ liệu mẫu đồng bộ ID chéo để chạy thử đầy đủ các luồng.
 
 ## Cấu trúc thư mục
 
 ```text
-database/                         # SQL chia theo người
+database/                         # SQL chia theo người (kèm dữ liệu mẫu)
 services/
-  auth-user-service/              # API tài khoản
-  classroom-learning-service/     # API lớp học và bài học
-  question-bank-service/          # API câu hỏi và đề mẫu
-  exam-service/                   # API lịch thi và kết quả
-  analytics-notification-service/ # API thống kê và thông báo
+  auth-user-service/              # API tài khoản & phân quyền (port 8081)
+  classroom-learning-service/     # API lớp học, bài học & bài tập (port 8082)
+  exam-service/                   # API ngân hàng câu hỏi, thi, thống kê & thông báo (port 8083)
 ```
 
 Mỗi service có `pom.xml`, class `*Application.java` để khởi động và `src/main/resources/application.yml` để cấu hình MySQL. Các phần triển khai tiếp theo có thể đặt theo các package `controller`, `service`, `repository`, `entity`, `dto` trong package Java của service.
 
 ## Chuẩn bị và chạy
 
-1. Cài Java 17 trở lên, Maven 3.6.3 trở lên và MySQL/MariaDB.
-2. Chạy file SQL của người phụ trách trong MySQL Workbench.
+1. Cài Java 25 trở lên, Maven 3.6.3 trở lên và MySQL 8.0+ / MariaDB 10.4+.
+2. Chạy file SQL của người phụ trách trong MySQL Workbench (hoặc CLI).
 3. Từ thư mục gốc, chạy từng service bằng Maven:
 
 ```sh
 mvn -pl services/auth-user-service spring-boot:run
 mvn -pl services/classroom-learning-service spring-boot:run
-mvn -pl services/question-bank-service spring-boot:run
 mvn -pl services/exam-service spring-boot:run
-mvn -pl services/analytics-notification-service spring-boot:run
 ```
 
-Các service mặc định dùng MySQL ở `localhost:3306`, user `root`, password rỗng; ghi đè bằng biến môi trường `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`. Cổng lần lượt là `8081` đến `8085` và có thể đổi bằng `SERVER_PORT`.
+Các service mặc định dùng MySQL ở `localhost:3306`, user `root`, password rỗng; ghi đè bằng biến môi trường `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`. Cổng mặc định lần lượt là `8081`, `8082`, `8083` và có thể đổi bằng `SERVER_PORT`.
+
+## Tài khoản mẫu (Seed Data)
+
+Mật khẩu mẫu dùng chung cho toàn bộ tài khoản test trong `auth_db.users` là `password` (BCrypt hash):
+
+| ID | Username | Vai trò |
+|---:|---|---|
+| `1` | `admin` | `ADMIN` |
+| `2` | `gv_an` | `TEACHER` |
+| `3` | `gv_binh` | `TEACHER` |
+| `4` | `sv_cuong` | `STUDENT` |
+| `5` | `sv_dung` | `STUDENT` |
+| `6` | `sv_em` | `STUDENT` |
+
+## Danh sách API chính
+
+Mỗi nhóm tài nguyên bên dưới đều hỗ trợ chuẩn REST (`GET`, `GET /{id}`, `POST`, `PUT /{id}`, `DELETE /{id}`) trừ các endpoint chuyên biệt được ghi chú riêng:
+
+- **`auth-user-service` (`http://localhost:8081`)**:
+  - `/api/auth`: `POST /register`, `POST /login`, `POST /refresh`, `POST /logout`, `GET /me` (`Bearer <accessToken>`)
+  - `/api/roles`, `/api/users` (`?roleId=`, `?active=`), `/api/refresh-tokens` (`GET`, `GET /{id}`, `PATCH /{id}/revoke`, `DELETE /{id}`)
+- **`classroom-learning-service` (`http://localhost:8082`)**:
+  - `/api/subjects`, `/api/classrooms` (`?subjectId=&teacherId=&joinCode=`), `/api/classroom-members` (`?classroomId=&studentId=&status=`), `/api/sections` (`?classroomId=`)
+  - `/api/lessons` (`?sectionId=`), `/api/lesson-progress` (`?studentId=&lessonId=`), `/api/class-schedules` (`?classroomId=&status=`), `/api/classroom-assignments` (`?classroomId=&sectionId=`)
+- **`exam-service` (`http://localhost:8083`)**:
+  - `/api/questions` (`?subjectId=&sectionTag=&difficulty=&type=`), `/api/mock-exams` (`?subjectId=&examType=&isPublic=`), `/api/exam-schedules` (`?classroomId=&subjectId=&status=`)
+  - `/api/exam-attempts` (`?studentId=&mockExamId=&subjectId=&status=`), `/api/attempt-answers` (`?attemptId=`), `/api/wrong-questions` (`?studentId=&subjectId=`), `/api/bookmarks` (`?studentId=&subjectId=`), `/api/exam-sessions` (`?studentId=`, dùng `/{attemptId}`)
+  - `/api/leaderboard` (`?mockExamId=&studentId=`), `/api/topic-stats` (`?studentId=&subjectId=`), `/api/notifications` (`?userId=&isRead=`, kèm `PATCH /{id}/read`)

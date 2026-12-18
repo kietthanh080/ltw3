@@ -2,7 +2,7 @@ spring:
   application:
     name: exam-service
   datasource:
-    url: ${DB_URL:jdbc:mysql://localhost:3306/exam_db?serverTimezone=Asia/Ho_Chi_Minh}
+    url: ${DB_URL:jdbc:mysql://localhost:3306/exam_db?serverTimezone=Asia/Ho_Chi_Minh&useSSL=false&allowPublicKeyRetrieval=true}
     username: ${DB_USERNAME:root}
     password: ${DB_PASSWORD:}
   jpa:
@@ -14,4 +14,4 @@ spring:
       mode: never
 
 server:
-  port: ${SERVER_PORT:8084}
+  port: ${SERVER_PORT:8083}

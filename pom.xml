@@ -20,12 +20,10 @@
     <modules>
         <module>services/auth-user-service</module>
         <module>services/classroom-learning-service</module>
-        <module>services/question-bank-service</module>
         <module>services/exam-service</module>
-        <module>services/analytics-notification-service</module>
     </modules>
 
     <properties>
-        <java.version>17</java.version>
+        <java.version>25</java.version>
     </properties>
 </project>
