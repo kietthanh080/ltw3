@@ -20,9 +20,7 @@
     <modules>
         <module>services/auth-user-service</module>
         <module>services/classroom-learning-service</module>
-        <module>services/question-bank-service</module>
         <module>services/exam-service</module>
-        <module>services/analytics-notification-service</module>
     </modules>
 
     <properties>
