@@ -2,8 +2,11 @@ package vn.edu.ltw3.learning.service;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.regex.Pattern;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import vn.edu.ltw3.learning.config.AuthContext;
+import vn.edu.ltw3.learning.config.AuthPrincipal;
 import vn.edu.ltw3.learning.config.LearningApiException;
 import vn.edu.ltw3.learning.entity.*;
 import vn.edu.ltw3.learning.repository.*;
@@ -11,6 +14,9 @@ import vn.edu.ltw3.learning.repository.*;
 // Dịch vụ CRUD cho Môn học (subjects), Lớp học (classrooms), Thành viên (classroom_members) và Chương (sections)
 @Service
 public class CourseCatalogService {
+
+    private static final Pattern SUBJECT_CODE_PATTERN = Pattern.compile("^[A-Za-z0-9_-]{2,50}$");
+    private static final Pattern JOIN_CODE_PATTERN = Pattern.compile("^[A-Za-z0-9]{4,10}$");
 
     private final SubjectRepository subjectRepo;
     private final ClassroomRepository classroomRepo;
@@ -41,12 +47,13 @@ public class CourseCatalogService {
                 .orElseThrow(() -> new LearningApiException(HttpStatus.NOT_FOUND, "Không tìm thấy môn học id=" + id));
     }
 
-    // Tạo môn học mới và kiểm tra trùng mã môn (code)
+    // Tạo môn học mới (chỉ TEACHER/ADMIN) và kiểm tra định dạng + trùng mã môn
     public Subject createSubject(Subject payload) {
+        AuthContext.requireTeacherOrAdmin();
         if (payload.getCode() == null || payload.getCode().isBlank() || payload.getName() == null || payload.getName().isBlank()) {
             throw new LearningApiException(HttpStatus.BAD_REQUEST, "Mã môn và tên môn học là bắt buộc.");
         }
-        String code = payload.getCode().trim().toUpperCase();
+        String code = validateSubjectCode(payload.getCode());
         if (subjectRepo.existsByCode(code)) {
             throw new LearningApiException(HttpStatus.CONFLICT, "Mã môn học đã tồn tại: " + code);
         }
@@ -56,11 +63,12 @@ public class CourseCatalogService {
         return subjectRepo.save(payload);
     }
 
-    // Cập nhật thông tin môn học theo id
+    // Cập nhật thông tin môn học theo id (chỉ TEACHER/ADMIN)
     public Subject updateSubject(Long id, Subject payload) {
+        AuthContext.requireTeacherOrAdmin();
         Subject current = getSubject(id);
         if (payload.getCode() != null && !payload.getCode().isBlank()) {
-            String code = payload.getCode().trim().toUpperCase();
+            String code = validateSubjectCode(payload.getCode());
             subjectRepo.findByCode(code).filter(s -> !s.getId().equals(id)).ifPresent(s -> {
                 throw new LearningApiException(HttpStatus.CONFLICT, "Mã môn học đã tồn tại: " + code);
             });
@@ -78,8 +86,9 @@ public class CourseCatalogService {
         return subjectRepo.save(current);
     }
 
-    // Xóa môn học theo id
+    // Xóa môn học theo id (chỉ TEACHER/ADMIN)
     public void deleteSubject(Long id) {
+        AuthContext.requireTeacherOrAdmin();
         subjectRepo.delete(getSubject(id));
     }
 
@@ -104,15 +113,16 @@ public class CourseCatalogService {
                 .orElseThrow(() -> new LearningApiException(HttpStatus.NOT_FOUND, "Không tìm thấy lớp học id=" + id));
     }
 
-    // Tạo lớp học mới (kiểm tra môn học tồn tại và trùng mã tham gia joinCode)
+    // Tạo lớp học mới (chỉ TEACHER/ADMIN, kiểm tra môn học tồn tại và định dạng/trùng mã joinCode)
     public Classroom createClassroom(Classroom payload) {
+        AuthContext.requireTeacherOrAdmin();
         if (payload.getSubjectId() == null || payload.getTeacherId() == null
                 || payload.getName() == null || payload.getName().isBlank()
                 || payload.getJoinCode() == null || payload.getJoinCode().isBlank()) {
             throw new LearningApiException(HttpStatus.BAD_REQUEST, "subjectId, teacherId, name và joinCode là bắt buộc.");
         }
         getSubject(payload.getSubjectId());
-        String joinCode = payload.getJoinCode().trim().toUpperCase();
+        String joinCode = validateJoinCode(payload.getJoinCode());
         if (classroomRepo.existsByJoinCode(joinCode)) {
             throw new LearningApiException(HttpStatus.CONFLICT, "Mã tham gia lớp đã tồn tại: " + joinCode);
         }
@@ -122,8 +132,9 @@ public class CourseCatalogService {
         return classroomRepo.save(payload);
     }
 
-    // Cập nhật thông tin lớp học theo id
+    // Cập nhật thông tin lớp học theo id (chỉ TEACHER/ADMIN)
     public Classroom updateClassroom(Long id, Classroom payload) {
+        AuthContext.requireTeacherOrAdmin();
         Classroom current = getClassroom(id);
         if (payload.getSubjectId() != null) {
             getSubject(payload.getSubjectId());
@@ -136,7 +147,7 @@ public class CourseCatalogService {
             current.setName(payload.getName().trim());
         }
         if (payload.getJoinCode() != null && !payload.getJoinCode().isBlank()) {
-            String joinCode = payload.getJoinCode().trim().toUpperCase();
+            String joinCode = validateJoinCode(payload.getJoinCode());
             classroomRepo.findByJoinCode(joinCode).filter(c -> !c.getId().equals(id)).ifPresent(c -> {
                 throw new LearningApiException(HttpStatus.CONFLICT, "Mã tham gia lớp đã tồn tại: " + joinCode);
             });
@@ -151,14 +162,25 @@ public class CourseCatalogService {
         return classroomRepo.save(current);
     }
 
-    // Xóa lớp học theo id
+    // Xóa lớp học theo id (chỉ TEACHER/ADMIN)
     public void deleteClassroom(Long id) {
+        AuthContext.requireTeacherOrAdmin();
         classroomRepo.delete(getClassroom(id));
     }
 
     // --- Classroom Members ---
-    // Lấy danh sách thành viên lớp (lọc theo classroomId, studentId, status)
+    // Lấy danh sách thành viên lớp (TEACHER/ADMIN xem tất cả; STUDENT chỉ xem bản ghi của chính mình)
     public List<ClassroomMember> listMembers(Long classroomId, Long studentId, MemberStatus status) {
+        AuthPrincipal actor = AuthContext.require();
+        if (!actor.isTeacherOrAdmin()) {
+            if (studentId != null && !actor.userId().equals(studentId)) {
+                throw new LearningApiException(HttpStatus.FORBIDDEN, "Sinh viên chỉ được xem thông tin tham gia lớp của chính mình.");
+            }
+            return memberRepo.findByStudentId(actor.userId()).stream()
+                    .filter(m -> classroomId == null || classroomId.equals(m.getClassroomId()))
+                    .filter(m -> status == null || status == m.getStatus())
+                    .toList();
+        }
         if (classroomId != null && status != null) {
             return memberRepo.findByClassroomIdAndStatus(classroomId, status);
         }
@@ -171,40 +193,63 @@ public class CourseCatalogService {
         return memberRepo.findAll();
     }
 
-    // Lấy chi tiết thành viên lớp theo id
+    // Lấy chi tiết thành viên lớp theo id (TEACHER/ADMIN hoặc chính sinh viên đó)
     public ClassroomMember getMember(Long id) {
-        return memberRepo.findById(id)
+        ClassroomMember member = memberRepo.findById(id)
                 .orElseThrow(() -> new LearningApiException(HttpStatus.NOT_FOUND, "Không tìm thấy thành viên lớp id=" + id));
+        AuthContext.requireSelfOrTeacherOrAdmin(member.getStudentId());
+        return member;
     }
 
-    // Thêm sinh viên vào lớp học
+    // Thêm sinh viên vào lớp (STUDENT chỉ được tự đăng ký ở trạng thái PENDING; TEACHER/ADMIN thêm tùy ý)
     public ClassroomMember createMember(ClassroomMember payload) {
-        if (payload.getClassroomId() == null || payload.getStudentId() == null) {
-            throw new LearningApiException(HttpStatus.BAD_REQUEST, "classroomId và studentId là bắt buộc.");
+        AuthPrincipal actor = AuthContext.require();
+        if (payload.getClassroomId() == null) {
+            throw new LearningApiException(HttpStatus.BAD_REQUEST, "classroomId là bắt buộc.");
         }
         getClassroom(payload.getClassroomId());
         payload.setId(null);
-        if (payload.getProgressPercent() == null) {
+
+        if (!actor.isTeacherOrAdmin()) {
+            if (payload.getStudentId() != null && !actor.userId().equals(payload.getStudentId())) {
+                throw new LearningApiException(HttpStatus.FORBIDDEN, "Sinh viên chỉ có thể gửi yêu cầu tham gia lớp cho chính mình.");
+            }
+            payload.setStudentId(actor.userId());
+            payload.setStatus(MemberStatus.PENDING);
             payload.setProgressPercent(BigDecimal.ZERO);
+            return memberRepo.save(payload);
         }
+
+        if (payload.getStudentId() == null) {
+            throw new LearningApiException(HttpStatus.BAD_REQUEST, "studentId là bắt buộc.");
+        }
+        BigDecimal progress = payload.getProgressPercent() != null ? payload.getProgressPercent() : BigDecimal.ZERO;
+        validateProgressPercent(progress);
+        payload.setProgressPercent(progress);
         return memberRepo.save(payload);
     }
 
-    // Cập nhật trạng thái duyệt (PENDING/APPROVED/BLOCKED) hoặc phần trăm tiến độ
+    // Cập nhật trạng thái duyệt hoặc tiến độ lớp (chỉ TEACHER/ADMIN)
     public ClassroomMember updateMember(Long id, ClassroomMember payload) {
-        ClassroomMember current = getMember(id);
+        AuthContext.requireTeacherOrAdmin();
+        ClassroomMember current = memberRepo.findById(id)
+                .orElseThrow(() -> new LearningApiException(HttpStatus.NOT_FOUND, "Không tìm thấy thành viên lớp id=" + id));
         if (payload.getStatus() != null) {
             current.setStatus(payload.getStatus());
         }
         if (payload.getProgressPercent() != null) {
+            validateProgressPercent(payload.getProgressPercent());
             current.setProgressPercent(payload.getProgressPercent());
         }
         return memberRepo.save(current);
     }
 
-    // Xóa thành viên khỏi lớp học
+    // Xóa thành viên khỏi lớp học (chỉ TEACHER/ADMIN)
     public void deleteMember(Long id) {
-        memberRepo.delete(getMember(id));
+        AuthContext.requireTeacherOrAdmin();
+        ClassroomMember current = memberRepo.findById(id)
+                .orElseThrow(() -> new LearningApiException(HttpStatus.NOT_FOUND, "Không tìm thấy thành viên lớp id=" + id));
+        memberRepo.delete(current);
     }
 
     // --- Sections ---
@@ -222,8 +267,9 @@ public class CourseCatalogService {
                 .orElseThrow(() -> new LearningApiException(HttpStatus.NOT_FOUND, "Không tìm thấy chương học id=" + id));
     }
 
-    // Tạo chương học mới thuộc một lớp học
+    // Tạo chương học mới thuộc một lớp học (chỉ TEACHER/ADMIN)
     public Section createSection(Section payload) {
+        AuthContext.requireTeacherOrAdmin();
         if (payload.getClassroomId() == null || payload.getTitle() == null || payload.getTitle().isBlank()) {
             throw new LearningApiException(HttpStatus.BAD_REQUEST, "classroomId và title là bắt buộc.");
         }
@@ -233,8 +279,9 @@ public class CourseCatalogService {
         return sectionRepo.save(payload);
     }
 
-    // Cập nhật tiêu đề hoặc thứ tự chương học
+    // Cập nhật tiêu đề hoặc thứ tự chương học (chỉ TEACHER/ADMIN)
     public Section updateSection(Long id, Section payload) {
+        AuthContext.requireTeacherOrAdmin();
         Section current = getSection(id);
         if (payload.getClassroomId() != null) {
             getClassroom(payload.getClassroomId());
@@ -249,8 +296,34 @@ public class CourseCatalogService {
         return sectionRepo.save(current);
     }
 
-    // Xóa chương học theo id
+    // Xóa chương học theo id (chỉ TEACHER/ADMIN)
     public void deleteSection(Long id) {
+        AuthContext.requireTeacherOrAdmin();
         sectionRepo.delete(getSection(id));
+    }
+
+    // Kiểm tra mã môn học hợp lệ (2-50 ký tự chữ, số, _, -)
+    private String validateSubjectCode(String rawCode) {
+        String normalized = rawCode.trim().toUpperCase();
+        if (!SUBJECT_CODE_PATTERN.matcher(normalized).matches()) {
+            throw new LearningApiException(HttpStatus.BAD_REQUEST, "Mã môn học (code) dài 2-50 ký tự, không chứa khoảng trắng.");
+        }
+        return normalized;
+    }
+
+    // Kiểm tra mã tham gia lớp hợp lệ (4-10 ký tự chữ/số)
+    private String validateJoinCode(String rawJoinCode) {
+        String normalized = rawJoinCode.trim().toUpperCase();
+        if (!JOIN_CODE_PATTERN.matcher(normalized).matches()) {
+            throw new LearningApiException(HttpStatus.BAD_REQUEST, "Mã tham gia lớp (joinCode) phải dài 4-10 ký tự chữ hoặc số.");
+        }
+        return normalized;
+    }
+
+    // Kiểm tra phần trăm tiến độ nằm trong khoảng [0, 100]
+    private void validateProgressPercent(BigDecimal progress) {
+        if (progress.compareTo(BigDecimal.ZERO) < 0 || progress.compareTo(new BigDecimal("100")) > 0) {
+            throw new LearningApiException(HttpStatus.BAD_REQUEST, "progressPercent phải nằm trong khoảng từ 0 đến 100.");
+        }
     }
 }

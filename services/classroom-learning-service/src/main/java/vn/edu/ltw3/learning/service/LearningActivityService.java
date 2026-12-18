@@ -1,9 +1,12 @@
 package vn.edu.ltw3.learning.service;
 
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import vn.edu.ltw3.learning.config.AuthContext;
+import vn.edu.ltw3.learning.config.AuthPrincipal;
 import vn.edu.ltw3.learning.config.LearningApiException;
 import vn.edu.ltw3.learning.entity.*;
 import vn.edu.ltw3.learning.repository.*;
@@ -47,8 +50,9 @@ public class LearningActivityService {
                 .orElseThrow(() -> new LearningApiException(HttpStatus.NOT_FOUND, "Không tìm thấy bài học id=" + id));
     }
 
-    // Tạo bài học mới thuộc một chương học
+    // Tạo bài học mới thuộc một chương học (chỉ TEACHER/ADMIN)
     public Lesson createLesson(Lesson payload) {
+        AuthContext.requireTeacherOrAdmin();
         if (payload.getSectionId() == null || payload.getTitle() == null || payload.getTitle().isBlank()) {
             throw new LearningApiException(HttpStatus.BAD_REQUEST, "sectionId và title là bắt buộc.");
         }
@@ -58,8 +62,9 @@ public class LearningActivityService {
         return lessonRepo.save(payload);
     }
 
-    // Cập nhật nội dung, video, PDF hoặc thứ tự bài học
+    // Cập nhật nội dung, video, PDF hoặc thứ tự bài học (chỉ TEACHER/ADMIN)
     public Lesson updateLesson(Long id, Lesson payload) {
+        AuthContext.requireTeacherOrAdmin();
         Lesson current = getLesson(id);
         if (payload.getSectionId() != null) {
             catalogService.getSection(payload.getSectionId());
@@ -83,14 +88,25 @@ public class LearningActivityService {
         return lessonRepo.save(current);
     }
 
-    // Xóa bài học theo id
+    // Xóa bài học theo id (chỉ TEACHER/ADMIN)
     public void deleteLesson(Long id) {
+        AuthContext.requireTeacherOrAdmin();
         lessonRepo.delete(getLesson(id));
     }
 
     // --- Lesson Progress ---
-    // Lấy danh sách tiến độ học (lọc theo studentId và/hoặc lessonId)
+    // Lấy danh sách tiến độ học (TEACHER/ADMIN xem tất cả; STUDENT chỉ xem của chính mình)
     public List<LessonProgress> listProgress(Long studentId, Long lessonId) {
+        AuthPrincipal actor = AuthContext.require();
+        if (!actor.isTeacherOrAdmin()) {
+            if (studentId != null && !actor.userId().equals(studentId)) {
+                throw new LearningApiException(HttpStatus.FORBIDDEN, "Sinh viên chỉ được xem tiến độ học của chính mình.");
+            }
+            if (lessonId != null) {
+                return progressRepo.findByStudentIdAndLessonId(actor.userId(), lessonId).map(List::of).orElse(List.of());
+            }
+            return progressRepo.findByStudentId(actor.userId());
+        }
         if (studentId != null && lessonId != null) {
             return progressRepo.findByStudentIdAndLessonId(studentId, lessonId).map(List::of).orElse(List.of());
         }
@@ -103,23 +119,34 @@ public class LearningActivityService {
         return progressRepo.findAll();
     }
 
-    // Lấy chi tiết tiến độ học theo id
+    // Lấy chi tiết tiến độ học theo id (TEACHER/ADMIN hoặc chính sinh viên sở hữu)
     public LessonProgress getProgress(Long id) {
-        return progressRepo.findById(id)
+        LessonProgress progress = progressRepo.findById(id)
                 .orElseThrow(() -> new LearningApiException(HttpStatus.NOT_FOUND, "Không tìm thấy tiến độ bài học id=" + id));
+        AuthContext.requireSelfOrTeacherOrAdmin(progress.getStudentId());
+        return progress;
     }
 
-    // Tạo bản ghi tiến độ học bài cho sinh viên
+    // Tạo bản ghi tiến độ học bài (STUDENT chỉ được tạo cho chính mình)
     public LessonProgress createProgress(LessonProgress payload) {
-        if (payload.getStudentId() == null || payload.getLessonId() == null) {
-            throw new LearningApiException(HttpStatus.BAD_REQUEST, "studentId và lessonId là bắt buộc.");
+        AuthPrincipal actor = AuthContext.require();
+        if (payload.getLessonId() == null) {
+            throw new LearningApiException(HttpStatus.BAD_REQUEST, "lessonId là bắt buộc.");
+        }
+        if (!actor.isTeacherOrAdmin()) {
+            if (payload.getStudentId() != null && !actor.userId().equals(payload.getStudentId())) {
+                throw new LearningApiException(HttpStatus.FORBIDDEN, "Sinh viên chỉ được ghi nhận tiến độ cho chính mình.");
+            }
+            payload.setStudentId(actor.userId());
+        } else if (payload.getStudentId() == null) {
+            throw new LearningApiException(HttpStatus.BAD_REQUEST, "studentId là bắt buộc.");
         }
         getLesson(payload.getLessonId());
         payload.setId(null);
         return progressRepo.save(payload);
     }
 
-    // Cập nhật trạng thái hoàn thành bài học (tự gán thời điểm completedAt khi isCompleted = true)
+    // Cập nhật trạng thái hoàn thành bài học (TEACHER/ADMIN hoặc chính sinh viên sở hữu)
     public LessonProgress updateProgress(Long id, LessonProgress payload) {
         LessonProgress current = getProgress(id);
         if (payload.getIsCompleted() != null) {
@@ -133,9 +160,12 @@ public class LearningActivityService {
         return progressRepo.save(current);
     }
 
-    // Xóa bản ghi tiến độ học theo id
+    // Xóa bản ghi tiến độ học theo id (chỉ TEACHER/ADMIN)
     public void deleteProgress(Long id) {
-        progressRepo.delete(getProgress(id));
+        AuthContext.requireTeacherOrAdmin();
+        LessonProgress current = progressRepo.findById(id)
+                .orElseThrow(() -> new LearningApiException(HttpStatus.NOT_FOUND, "Không tìm thấy tiến độ bài học id=" + id));
+        progressRepo.delete(current);
     }
 
     // --- Class Schedules ---
@@ -156,12 +186,14 @@ public class LearningActivityService {
                 .orElseThrow(() -> new LearningApiException(HttpStatus.NOT_FOUND, "Không tìm thấy lịch học id=" + id));
     }
 
-    // Tạo lịch học mới cho lớp
+    // Tạo lịch học mới cho lớp (chỉ TEACHER/ADMIN, kiểm tra startTime < endTime)
     public ClassSchedule createSchedule(ClassSchedule payload) {
+        AuthContext.requireTeacherOrAdmin();
         if (payload.getClassroomId() == null || payload.getTitle() == null || payload.getTitle().isBlank()
                 || payload.getScheduleDate() == null || payload.getStartTime() == null || payload.getEndTime() == null) {
             throw new LearningApiException(HttpStatus.BAD_REQUEST, "classroomId, title, scheduleDate, startTime và endTime là bắt buộc.");
         }
+        validateScheduleTimeRange(payload.getStartTime(), payload.getEndTime());
         catalogService.getClassroom(payload.getClassroomId());
         if (payload.getSectionId() != null) {
             catalogService.getSection(payload.getSectionId());
@@ -171,8 +203,9 @@ public class LearningActivityService {
         return scheduleRepo.save(payload);
     }
 
-    // Cập nhật thời gian, link phòng học hoặc trạng thái buổi học
+    // Cập nhật thời gian, link phòng học hoặc trạng thái buổi học (chỉ TEACHER/ADMIN)
     public ClassSchedule updateSchedule(Long id, ClassSchedule payload) {
+        AuthContext.requireTeacherOrAdmin();
         ClassSchedule current = getSchedule(id);
         if (payload.getSectionId() != null) {
             catalogService.getSection(payload.getSectionId());
@@ -184,12 +217,11 @@ public class LearningActivityService {
         if (payload.getScheduleDate() != null) {
             current.setScheduleDate(payload.getScheduleDate());
         }
-        if (payload.getStartTime() != null) {
-            current.setStartTime(payload.getStartTime());
-        }
-        if (payload.getEndTime() != null) {
-            current.setEndTime(payload.getEndTime());
-        }
+        LocalTime nextStart = payload.getStartTime() != null ? payload.getStartTime() : current.getStartTime();
+        LocalTime nextEnd = payload.getEndTime() != null ? payload.getEndTime() : current.getEndTime();
+        validateScheduleTimeRange(nextStart, nextEnd);
+        current.setStartTime(nextStart);
+        current.setEndTime(nextEnd);
         if (payload.getMeetingUrl() != null) {
             current.setMeetingUrl(payload.getMeetingUrl());
         }
@@ -202,8 +234,9 @@ public class LearningActivityService {
         return scheduleRepo.save(current);
     }
 
-    // Xóa lịch học theo id
+    // Xóa lịch học theo id (chỉ TEACHER/ADMIN)
     public void deleteSchedule(Long id) {
+        AuthContext.requireTeacherOrAdmin();
         scheduleRepo.delete(getSchedule(id));
     }
 
@@ -225,12 +258,14 @@ public class LearningActivityService {
                 .orElseThrow(() -> new LearningApiException(HttpStatus.NOT_FOUND, "Không tìm thấy bài tập id=" + id));
     }
 
-    // Tạo bài tập mới gắn với một đề thi mẫu (mockExamId)
+    // Tạo bài tập mới gắn với một đề thi mẫu (chỉ TEACHER/ADMIN, kiểm tra hạn nộp và maxAttempts >= 1)
     public ClassroomAssignment createAssignment(ClassroomAssignment payload) {
+        AuthContext.requireTeacherOrAdmin();
         if (payload.getClassroomId() == null || payload.getMockExamId() == null || payload.getMockExamId().isBlank()
                 || payload.getTitle() == null || payload.getTitle().isBlank()) {
             throw new LearningApiException(HttpStatus.BAD_REQUEST, "classroomId, mockExamId và title là bắt buộc.");
         }
+        validateAssignmentDatesAndAttempts(payload.getStartTime(), payload.getDeadline(), payload.getMaxAttempts());
         catalogService.getClassroom(payload.getClassroomId());
         if (payload.getSectionId() != null) {
             catalogService.getSection(payload.getSectionId());
@@ -241,8 +276,9 @@ public class LearningActivityService {
         return assignmentRepo.save(payload);
     }
 
-    // Cập nhật hạn nộp, số lượt làm tối đa hoặc đề thi của bài tập
+    // Cập nhật hạn nộp, số lượt làm tối đa hoặc đề thi của bài tập (chỉ TEACHER/ADMIN)
     public ClassroomAssignment updateAssignment(Long id, ClassroomAssignment payload) {
+        AuthContext.requireTeacherOrAdmin();
         ClassroomAssignment current = getAssignment(id);
         if (payload.getSectionId() != null) {
             catalogService.getSection(payload.getSectionId());
@@ -254,20 +290,36 @@ public class LearningActivityService {
         if (payload.getTitle() != null && !payload.getTitle().isBlank()) {
             current.setTitle(payload.getTitle().trim());
         }
-        if (payload.getStartTime() != null) {
-            current.setStartTime(payload.getStartTime());
-        }
-        if (payload.getDeadline() != null) {
-            current.setDeadline(payload.getDeadline());
-        }
-        if (payload.getMaxAttempts() != null) {
-            current.setMaxAttempts(payload.getMaxAttempts());
-        }
+        LocalDateTime nextStart = payload.getStartTime() != null ? payload.getStartTime() : current.getStartTime();
+        LocalDateTime nextDeadline = payload.getDeadline() != null ? payload.getDeadline() : current.getDeadline();
+        Integer nextMaxAttempts = payload.getMaxAttempts() != null ? payload.getMaxAttempts() : current.getMaxAttempts();
+        validateAssignmentDatesAndAttempts(nextStart, nextDeadline, nextMaxAttempts);
+        current.setStartTime(nextStart);
+        current.setDeadline(nextDeadline);
+        current.setMaxAttempts(nextMaxAttempts);
         return assignmentRepo.save(current);
     }
 
-    // Xóa bài tập lớp theo id
+    // Xóa bài tập lớp theo id (chỉ TEACHER/ADMIN)
     public void deleteAssignment(Long id) {
+        AuthContext.requireTeacherOrAdmin();
         assignmentRepo.delete(getAssignment(id));
+    }
+
+    // Kiểm tra giờ bắt đầu buổi học phải đứng trước giờ kết thúc
+    private void validateScheduleTimeRange(LocalTime startTime, LocalTime endTime) {
+        if (!startTime.isBefore(endTime)) {
+            throw new LearningApiException(HttpStatus.BAD_REQUEST, "startTime phải sớm hơn endTime.");
+        }
+    }
+
+    // Kiểm tra thời gian giao bài và số lượt làm bài tối đa (>= 1)
+    private void validateAssignmentDatesAndAttempts(LocalDateTime startTime, LocalDateTime deadline, Integer maxAttempts) {
+        if (maxAttempts != null && maxAttempts < 1) {
+            throw new LearningApiException(HttpStatus.BAD_REQUEST, "maxAttempts phải lớn hơn hoặc bằng 1.");
+        }
+        if (startTime != null && deadline != null && !startTime.isBefore(deadline)) {
+            throw new LearningApiException(HttpStatus.BAD_REQUEST, "startTime phải sớm hơn deadline.");
+        }
     }
 }

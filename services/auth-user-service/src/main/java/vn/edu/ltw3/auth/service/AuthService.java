@@ -49,14 +49,16 @@ public class AuthService {
         this.refreshExpirationDays = refreshExpirationDays;
     }
 
-    // Đăng ký tài khoản mới, mã hóa mật khẩu BCrypt và cấp cặp access/refresh token
+    // Đăng ký tài khoản mới (luôn ép vai trò STUDENT để chống leo thang đặc quyền), mã hóa BCrypt và cấp cặp token
     public AuthResponse register(RegisterRequest request) {
-        if (request == null || isBlank(request.username()) || isBlank(request.email())
-                || isBlank(request.password()) || isBlank(request.fullName())) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "username, email, password và fullName là bắt buộc.");
+        if (request == null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Thông tin đăng ký không được để trống.");
         }
-        String username = request.username().trim();
-        String email = request.email().trim();
+        String username = UserService.validateUsername(request.username());
+        String email = UserService.validateEmail(request.email());
+        UserService.validatePassword(request.password());
+        String fullName = UserService.validateFullName(request.fullName());
+
         if (userRepository.existsByUsername(username)) {
             throw new ApiException(HttpStatus.CONFLICT, "Username đã tồn tại.");
         }
@@ -64,13 +66,13 @@ public class AuthService {
             throw new ApiException(HttpStatus.CONFLICT, "Email đã tồn tại.");
         }
 
-        Role role = resolveRegisterRole(request.roleId());
+        Role role = resolveDefaultStudentRole();
 
         User user = new User();
         user.setUsername(username);
         user.setEmail(email);
         user.setPasswordHash(passwordEncoder.encode(request.password()));
-        user.setFullName(request.fullName().trim());
+        user.setFullName(fullName);
         user.setAvatarUrl(request.avatarUrl());
         user.setRoleId(role.getId());
         user.setIsActive(true);
@@ -152,7 +154,7 @@ public class AuthService {
         }
         String token = authorizationHeader.substring(7).trim();
         Long userId = jwtService.extractUserId(token);
-        return userService.findById(userId);
+        return userService.findProfileById(userId);
     }
 
     // Sinh JWT access token và lưu refresh token mới vào bảng refresh_tokens
@@ -176,12 +178,8 @@ public class AuthService {
         );
     }
 
-    // Xác định vai trò khi đăng ký (mặc định là STUDENT nếu không truyền roleId)
-    private Role resolveRegisterRole(Integer roleId) {
-        if (roleId != null) {
-            return roleRepository.findById(roleId)
-                    .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "Vai trò không tồn tại id=" + roleId));
-        }
+    // Luôn lấy vai trò mặc định STUDENT khi người dùng tự đăng ký
+    private Role resolveDefaultStudentRole() {
         return roleRepository.findByName("STUDENT")
                 .orElseThrow(() -> new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "Không tìm thấy vai trò STUDENT."));
     }

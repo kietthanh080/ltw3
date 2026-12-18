@@ -65,3 +65,13 @@ Mỗi nhóm tài nguyên bên dưới đều hỗ trợ chuẩn REST (`GET`, `GE
   - `/api/questions` (`?subjectId=&sectionTag=&difficulty=&type=`), `/api/mock-exams` (`?subjectId=&examType=&isPublic=`), `/api/exam-schedules` (`?classroomId=&subjectId=&status=`)
   - `/api/exam-attempts` (`?studentId=&mockExamId=&subjectId=&status=`), `/api/attempt-answers` (`?attemptId=`), `/api/wrong-questions` (`?studentId=&subjectId=`), `/api/bookmarks` (`?studentId=&subjectId=`), `/api/exam-sessions` (`?studentId=`, dùng `/{attemptId}`)
   - `/api/leaderboard` (`?mockExamId=&studentId=`), `/api/topic-stats` (`?studentId=&subjectId=`), `/api/notifications` (`?userId=&isRead=`, kèm `PATCH /{id}/read`)
+
+## Bảo mật & Phân quyền (JWT + RBAC)
+
+- **Public endpoints** (không cần token): `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/refresh`, `POST /api/auth/logout`.
+- **Protected endpoints**: Mọi API `/api/**` còn lại trên cả 3 service đều yêu cầu header `Authorization: Bearer <accessToken>` (ký bằng HS256 với cùng biến môi trường `JWT_SECRET`). Thiếu hoặc sai token trả về `401 Unauthorized`.
+- **Phân quyền vai trò (`ADMIN` / `TEACHER` / `STUDENT`)**:
+  - `POST /api/auth/register` luôn gán vai trò mặc định `STUDENT` (chống leo thang đặc quyền).
+  - `ADMIN` toàn quyền trên tài khoản, vai trò (`roles`), tạo/xóa user và toàn bộ tài nguyên hệ thống.
+  - `TEACHER` được tạo/sửa/xóa môn học, lớp học, chương, bài học, lịch học, bài tập, ngân hàng câu hỏi, đề mẫu, lịch thi, bảng xếp hạng, thống kê chuyên đề và thông báo.
+  - `STUDENT` chỉ được xem nội dung công khai/học tập, tự gửi yêu cầu vào lớp (`PENDING`), cập nhật tiến độ học của chính mình, làm bài/ôn câu sai/đánh dấu của chính mình và đánh dấu đã đọc thông báo của chính mình (truy cập trái quyền trả `403 Forbidden`).

@@ -1,8 +1,11 @@
 package vn.edu.ltw3.exam.service;
 
+import java.math.BigDecimal;
 import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import vn.edu.ltw3.exam.config.AuthContext;
+import vn.edu.ltw3.exam.config.AuthPrincipal;
 import vn.edu.ltw3.exam.config.ExamApiException;
 import vn.edu.ltw3.exam.entity.*;
 import vn.edu.ltw3.exam.repository.*;
@@ -46,99 +49,133 @@ public class ExamInsightsService {
                 .orElseThrow(() -> new ExamApiException(HttpStatus.NOT_FOUND, "Không tìm thấy mục xếp hạng id=" + id));
     }
 
-    // Tạo bản ghi điểm cao nhất mới trên bảng xếp hạng
+    // Tạo bản ghi điểm cao nhất mới trên bảng xếp hạng (chỉ TEACHER/ADMIN)
     public ExamLeaderboard createLeaderboardEntry(ExamLeaderboard payload) {
+        AuthContext.requireTeacherOrAdmin();
         if (payload.getMockExamId() == null || payload.getMockExamId().isBlank()
                 || payload.getStudentId() == null || payload.getBestScore() == null) {
             throw new ExamApiException(HttpStatus.BAD_REQUEST, "mockExamId, studentId và bestScore là bắt buộc.");
         }
+        validateScore(payload.getBestScore());
         bankService.getMockExam(payload.getMockExamId());
         payload.setId(null);
         return leaderboardRepo.save(payload);
     }
 
-    // Cập nhật điểm cao nhất (bestScore) trên bảng xếp hạng
+    // Cập nhật điểm cao nhất (bestScore) trên bảng xếp hạng (chỉ TEACHER/ADMIN)
     public ExamLeaderboard updateLeaderboardEntry(Long id, ExamLeaderboard payload) {
+        AuthContext.requireTeacherOrAdmin();
         ExamLeaderboard current = getLeaderboardEntry(id);
         if (payload.getBestScore() != null) {
+            validateScore(payload.getBestScore());
             current.setBestScore(payload.getBestScore());
         }
         return leaderboardRepo.save(current);
     }
 
-    // Xóa bản ghi xếp hạng theo id
+    // Xóa bản ghi xếp hạng theo id (chỉ TEACHER/ADMIN)
     public void deleteLeaderboardEntry(Long id) {
+        AuthContext.requireTeacherOrAdmin();
         leaderboardRepo.delete(getLeaderboardEntry(id));
     }
 
     // --- Topic Stats ---
-    // Lấy thống kê kết quả theo chuyên đề của sinh viên
+    // Lấy thống kê kết quả theo chuyên đề (STUDENT chỉ xem của chính mình)
     public List<UserTopicStat> listTopicStats(Long studentId, Long subjectId) {
-        if (studentId != null && subjectId != null) {
-            return topicStatRepo.findByStudentIdAndSubjectId(studentId, subjectId);
+        AuthPrincipal actor = AuthContext.require();
+        Long targetStudentId = studentId;
+        if (!actor.isTeacherOrAdmin()) {
+            if (studentId != null && !actor.userId().equals(studentId)) {
+                throw new ExamApiException(HttpStatus.FORBIDDEN, "Sinh viên chỉ được xem thống kê của chính mình.");
+            }
+            targetStudentId = actor.userId();
         }
-        if (studentId != null) {
-            return topicStatRepo.findByStudentId(studentId);
+        if (targetStudentId != null && subjectId != null) {
+            return topicStatRepo.findByStudentIdAndSubjectId(targetStudentId, subjectId);
+        }
+        if (targetStudentId != null) {
+            return topicStatRepo.findByStudentId(targetStudentId);
         }
         return topicStatRepo.findAll();
     }
 
-    // Lấy chi tiết một thống kê chuyên đề theo id
+    // Lấy chi tiết một thống kê chuyên đề theo id (TEACHER/ADMIN hoặc chính sinh viên sở hữu)
     public UserTopicStat getTopicStat(Long id) {
-        return topicStatRepo.findById(id)
+        UserTopicStat stat = topicStatRepo.findById(id)
                 .orElseThrow(() -> new ExamApiException(HttpStatus.NOT_FOUND, "Không tìm thấy thống kê chuyên đề id=" + id));
+        AuthContext.requireSelfOrTeacherOrAdmin(stat.getStudentId());
+        return stat;
     }
 
-    // Tạo bản ghi thống kê chuyên đề mới
+    // Tạo bản ghi thống kê chuyên đề mới (chỉ TEACHER/ADMIN)
     public UserTopicStat createTopicStat(UserTopicStat payload) {
+        AuthContext.requireTeacherOrAdmin();
         if (payload.getStudentId() == null || payload.getSubjectId() == null
                 || payload.getSectionTag() == null || payload.getSectionTag().isBlank()) {
             throw new ExamApiException(HttpStatus.BAD_REQUEST, "studentId, subjectId và sectionTag là bắt buộc.");
         }
+        validateTopicStatValues(payload.getTotalAttempted(), payload.getTotalCorrect(), payload.getAccuracyRate());
         payload.setId(null);
         return topicStatRepo.save(payload);
     }
 
-    // Cập nhật số câu đã làm, số câu đúng và tỷ lệ chính xác
+    // Cập nhật số câu đã làm, số câu đúng và tỷ lệ chính xác (chỉ TEACHER/ADMIN)
     public UserTopicStat updateTopicStat(Long id, UserTopicStat payload) {
-        UserTopicStat current = getTopicStat(id);
-        if (payload.getTotalAttempted() != null) {
-            current.setTotalAttempted(payload.getTotalAttempted());
-        }
-        if (payload.getTotalCorrect() != null) {
-            current.setTotalCorrect(payload.getTotalCorrect());
-        }
-        if (payload.getAccuracyRate() != null) {
-            current.setAccuracyRate(payload.getAccuracyRate());
-        }
+        AuthContext.requireTeacherOrAdmin();
+        UserTopicStat current = topicStatRepo.findById(id)
+                .orElseThrow(() -> new ExamApiException(HttpStatus.NOT_FOUND, "Không tìm thấy thống kê chuyên đề id=" + id));
+        Integer nextAttempted = payload.getTotalAttempted() != null ? payload.getTotalAttempted() : current.getTotalAttempted();
+        Integer nextCorrect = payload.getTotalCorrect() != null ? payload.getTotalCorrect() : current.getTotalCorrect();
+        BigDecimal nextAccuracy = payload.getAccuracyRate() != null ? payload.getAccuracyRate() : current.getAccuracyRate();
+        validateTopicStatValues(nextAttempted, nextCorrect, nextAccuracy);
+        current.setTotalAttempted(nextAttempted);
+        current.setTotalCorrect(nextCorrect);
+        current.setAccuracyRate(nextAccuracy);
         return topicStatRepo.save(current);
     }
 
-    // Xóa bản ghi thống kê chuyên đề theo id
+    // Xóa bản ghi thống kê chuyên đề theo id (chỉ TEACHER/ADMIN)
     public void deleteTopicStat(Long id) {
-        topicStatRepo.delete(getTopicStat(id));
+        AuthContext.requireTeacherOrAdmin();
+        UserTopicStat stat = topicStatRepo.findById(id)
+                .orElseThrow(() -> new ExamApiException(HttpStatus.NOT_FOUND, "Không tìm thấy thống kê chuyên đề id=" + id));
+        topicStatRepo.delete(stat);
     }
 
     // --- Notifications ---
-    // Lấy danh sách thông báo (lọc theo userId và trạng thái đã đọc, mới nhất trước)
+    // Lấy danh sách thông báo (ADMIN xem mọi user; người dùng thường chỉ xem thông báo của chính mình)
     public List<Notification> listNotifications(Long userId, Boolean isRead) {
-        if (userId != null && isRead != null) {
-            return notificationRepo.findByUserIdAndIsReadOrderByCreatedAtDesc(userId, isRead);
+        AuthPrincipal actor = AuthContext.require();
+        Long targetUserId = userId;
+        if (!actor.isAdmin()) {
+            if (userId != null && !actor.userId().equals(userId)) {
+                throw new ExamApiException(HttpStatus.FORBIDDEN, "Bạn chỉ được xem thông báo của chính mình.");
+            }
+            targetUserId = actor.userId();
         }
-        if (userId != null) {
-            return notificationRepo.findByUserIdOrderByCreatedAtDesc(userId);
+        if (targetUserId != null && isRead != null) {
+            return notificationRepo.findByUserIdAndIsReadOrderByCreatedAtDesc(targetUserId, isRead);
+        }
+        if (targetUserId != null) {
+            return notificationRepo.findByUserIdOrderByCreatedAtDesc(targetUserId);
         }
         return notificationRepo.findAll();
     }
 
-    // Lấy chi tiết một thông báo theo id
+    // Lấy chi tiết một thông báo theo id (ADMIN hoặc người nhận thông báo)
     public Notification getNotification(Long id) {
-        return notificationRepo.findById(id)
+        Notification notification = notificationRepo.findById(id)
                 .orElseThrow(() -> new ExamApiException(HttpStatus.NOT_FOUND, "Không tìm thấy thông báo id=" + id));
+        AuthPrincipal actor = AuthContext.require();
+        if (!actor.isAdmin() && !actor.userId().equals(notification.getUserId())) {
+            throw new ExamApiException(HttpStatus.FORBIDDEN, "Bạn không có quyền xem thông báo của người dùng khác.");
+        }
+        return notification;
     }
 
-    // Tạo thông báo mới gửi tới người dùng
+    // Tạo thông báo mới gửi tới người dùng (chỉ TEACHER/ADMIN)
     public Notification createNotification(Notification payload) {
+        AuthContext.requireTeacherOrAdmin();
         if (payload.getUserId() == null || payload.getTitle() == null || payload.getTitle().isBlank()
                 || payload.getMessage() == null || payload.getMessage().isBlank()) {
             throw new ExamApiException(HttpStatus.BAD_REQUEST, "userId, title và message là bắt buộc.");
@@ -147,9 +184,11 @@ public class ExamInsightsService {
         return notificationRepo.save(payload);
     }
 
-    // Cập nhật nội dung hoặc trạng thái thông báo
+    // Cập nhật nội dung hoặc trạng thái thông báo (chỉ TEACHER/ADMIN)
     public Notification updateNotification(Long id, Notification payload) {
-        Notification current = getNotification(id);
+        AuthContext.requireTeacherOrAdmin();
+        Notification current = notificationRepo.findById(id)
+                .orElseThrow(() -> new ExamApiException(HttpStatus.NOT_FOUND, "Không tìm thấy thông báo id=" + id));
         if (payload.getTitle() != null && !payload.getTitle().isBlank()) {
             current.setTitle(payload.getTitle().trim());
         }
@@ -168,15 +207,41 @@ public class ExamInsightsService {
         return notificationRepo.save(current);
     }
 
-    // Đánh dấu nhanh một thông báo là đã đọc (isRead = true)
+    // Đánh dấu nhanh một thông báo là đã đọc (ADMIN hoặc chính người nhận thông báo)
     public Notification markNotificationRead(Long id) {
         Notification current = getNotification(id);
         current.setIsRead(true);
         return notificationRepo.save(current);
     }
 
-    // Xóa thông báo theo id
+    // Xóa thông báo theo id (chỉ TEACHER/ADMIN)
     public void deleteNotification(Long id) {
-        notificationRepo.delete(getNotification(id));
+        AuthContext.requireTeacherOrAdmin();
+        Notification current = notificationRepo.findById(id)
+                .orElseThrow(() -> new ExamApiException(HttpStatus.NOT_FOUND, "Không tìm thấy thông báo id=" + id));
+        notificationRepo.delete(current);
+    }
+
+    // Kiểm tra điểm số nằm trong khoảng [0, 10]
+    private void validateScore(BigDecimal score) {
+        if (score.compareTo(BigDecimal.ZERO) < 0 || score.compareTo(new BigDecimal("10")) > 0) {
+            throw new ExamApiException(HttpStatus.BAD_REQUEST, "bestScore phải nằm trong khoảng từ 0 đến 10.");
+        }
+    }
+
+    // Kiểm tra chỉ số thống kê chuyên đề hợp lệ
+    private void validateTopicStatValues(Integer totalAttempted, Integer totalCorrect, BigDecimal accuracyRate) {
+        if (totalAttempted != null && totalAttempted < 0) {
+            throw new ExamApiException(HttpStatus.BAD_REQUEST, "totalAttempted không được âm.");
+        }
+        if (totalCorrect != null && totalCorrect < 0) {
+            throw new ExamApiException(HttpStatus.BAD_REQUEST, "totalCorrect không được âm.");
+        }
+        if (totalAttempted != null && totalCorrect != null && totalCorrect > totalAttempted) {
+            throw new ExamApiException(HttpStatus.BAD_REQUEST, "totalCorrect không thể lớn hơn totalAttempted.");
+        }
+        if (accuracyRate != null && (accuracyRate.compareTo(BigDecimal.ZERO) < 0 || accuracyRate.compareTo(new BigDecimal("100")) > 0)) {
+            throw new ExamApiException(HttpStatus.BAD_REQUEST, "accuracyRate phải nằm trong khoảng từ 0 đến 100.");
+        }
     }
 }
