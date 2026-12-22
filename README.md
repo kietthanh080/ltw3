@@ -66,6 +66,25 @@ Mỗi nhóm tài nguyên bên dưới đều hỗ trợ chuẩn REST (`GET`, `GE
   - `/api/exam-attempts` (`?studentId=&mockExamId=&subjectId=&status=`), `/api/attempt-answers` (`?attemptId=`), `/api/wrong-questions` (`?studentId=&subjectId=`), `/api/bookmarks` (`?studentId=&subjectId=`), `/api/exam-sessions` (`?studentId=`, dùng `/{attemptId}`)
   - `/api/leaderboard` (`?mockExamId=&studentId=`), `/api/topic-stats` (`?studentId=&subjectId=`), `/api/notifications` (`?userId=&isRead=`, kèm `PATCH /{id}/read`)
 
+### API luồng nghiệp vụ (Giai đoạn 2)
+
+- **`auth-user-service` (`http://localhost:8081`)**:
+  - `PUT /api/auth/me` — cập nhật hồ sơ cá nhân của user đang đăng nhập.
+  - `PUT /api/auth/change-password` — đổi mật khẩu và thu hồi toàn bộ refresh token cũ.
+  - `POST /api/auth/logout-all` — đăng xuất khỏi mọi thiết bị (thu hồi tất cả refresh token đang hoạt động).
+- **`classroom-learning-service` (`http://localhost:8082`)**:
+  - `POST /api/classrooms/join` — sinh viên gửi yêu cầu tham gia lớp bằng `joinCode` (`PENDING`).
+  - `PATCH /api/classroom-members/{id}/status` — giảng viên/ADMIN duyệt hoặc chặn thành viên.
+  - `POST /api/lessons/{id}/complete` — đánh dấu hoàn thành bài học và tự động tính lại `progress_percent` của lớp.
+  - `GET /api/classrooms/{id}/overview` — trả dữ liệu tổng quan lớp học (môn, thành viên đã duyệt, cây `sections → lessons`, lịch học, bài tập).
+- **`exam-service` (`http://localhost:8083`)**:
+  - `POST /api/exam-attempts/start` — bắt đầu hoặc khôi phục lượt thi (lọc bỏ cờ `"correct"` khỏi `optionsJson`).
+  - `PUT /api/exam-sessions/{attemptId}/save` — lưu nháp đáp án tự động trong phiên thi.
+  - `POST /api/exam-attempts/{id}/submit` — nộp bài, tự chấm điểm (`SINGLE_CHOICE`, `MULTIPLE_CHOICE`, `FILL_BLANK`) và tự động cập nhật `user_wrong_questions`, `exam_leaderboard`, `user_topic_stats`, `notifications` rồi xóa `exam_sessions`.
+  - `GET /api/exam-attempts/{id}/result` — xem kết quả chi tiết kèm đáp án đúng và giải thích.
+  - `POST /api/mock-exams/review-wrong` — tạo nhanh đề ôn tập từ danh sách câu làm sai của sinh viên.
+  - `PATCH /api/notifications/read-all` — đánh dấu đã đọc toàn bộ thông báo của user hiện tại.
+
 ## Bảo mật & Phân quyền (JWT + RBAC)
 
 - **Public endpoints** (không cần token): `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/refresh`, `POST /api/auth/logout`.

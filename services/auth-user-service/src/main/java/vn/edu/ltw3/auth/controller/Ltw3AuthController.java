@@ -5,14 +5,17 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import vn.edu.ltw3.auth.dto.AuthResponse;
+import vn.edu.ltw3.auth.dto.ChangePasswordRequest;
 import vn.edu.ltw3.auth.dto.LoginRequest;
 import vn.edu.ltw3.auth.dto.RefreshTokenRequest;
 import vn.edu.ltw3.auth.dto.RegisterRequest;
+import vn.edu.ltw3.auth.dto.UpdateProfileRequest;
 import vn.edu.ltw3.auth.dto.UserResponse;
 import vn.edu.ltw3.auth.service.AuthService;
 
@@ -58,5 +61,31 @@ public class Ltw3AuthController {
             @RequestHeader(value = "Authorization", required = false) String authHeader
     ) {
         return ResponseEntity.ok(authService.getCurrentUser(authHeader));
+    }
+
+    // PUT /api/auth/me — Cập nhật hồ sơ cá nhân của chính tài khoản đang đăng nhập
+    @PutMapping("/me")
+    public ResponseEntity<UserResponse> handleUpdateProfile(@RequestBody UpdateProfileRequest req) {
+        return ResponseEntity.ok(authService.updateMyProfile(req));
+    }
+
+    // PUT /api/auth/change-password — Đổi mật khẩu và thu hồi toàn bộ refresh token cũ
+    @PutMapping("/change-password")
+    public ResponseEntity<Map<String, Object>> handleChangePassword(@RequestBody ChangePasswordRequest req) {
+        int revokedCount = authService.changePassword(req);
+        return ResponseEntity.ok(Map.of(
+                "message", "Đổi mật khẩu thành công.",
+                "revokedTokens", revokedCount
+        ));
+    }
+
+    // POST /api/auth/logout-all — Đăng xuất khỏi toàn bộ thiết bị (thu hồi mọi refresh token)
+    @PostMapping("/logout-all")
+    public ResponseEntity<Map<String, Object>> handleLogoutAll() {
+        int revokedCount = authService.logoutAll();
+        return ResponseEntity.ok(Map.of(
+                "message", "Đã đăng xuất khỏi toàn bộ thiết bị.",
+                "revokedTokens", revokedCount
+        ));
     }
 }

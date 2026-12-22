@@ -1,16 +1,21 @@
 package vn.edu.ltw3.auth.service;
 
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import vn.edu.ltw3.auth.config.ApiException;
+import vn.edu.ltw3.auth.config.AuthContext;
 import vn.edu.ltw3.auth.dto.AuthResponse;
+import vn.edu.ltw3.auth.dto.ChangePasswordRequest;
 import vn.edu.ltw3.auth.dto.LoginRequest;
 import vn.edu.ltw3.auth.dto.RefreshTokenRequest;
 import vn.edu.ltw3.auth.dto.RegisterRequest;
+import vn.edu.ltw3.auth.dto.UpdateProfileRequest;
 import vn.edu.ltw3.auth.dto.UserResponse;
 import vn.edu.ltw3.auth.entity.RefreshToken;
 import vn.edu.ltw3.auth.entity.Role;
@@ -155,6 +160,79 @@ public class AuthService {
         String token = authorizationHeader.substring(7).trim();
         Long userId = jwtService.extractUserId(token);
         return userService.findProfileById(userId);
+    }
+
+    // Cập nhật hồ sơ cá nhân (fullName, email, avatarUrl) của người dùng đang đăng nhập
+    public UserResponse updateMyProfile(UpdateProfileRequest request) {
+        if (request == null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Thông tin cập nhật hồ sơ không được để trống.");
+        }
+        Long currentUserId = AuthContext.require().userId();
+        User user = userService.getEntityById(currentUserId);
+
+        if (!isBlank(request.fullName())) {
+            user.setFullName(UserService.validateFullName(request.fullName()));
+        }
+        if (!isBlank(request.email())) {
+            String email = UserService.validateEmail(request.email());
+            userRepository.findByEmail(email)
+                    .filter(existing -> !existing.getId().equals(currentUserId))
+                    .ifPresent(existing -> {
+                        throw new ApiException(HttpStatus.CONFLICT, "Email đã tồn tại: " + email);
+                    });
+            user.setEmail(email);
+        }
+        if (request.avatarUrl() != null) {
+            user.setAvatarUrl(request.avatarUrl());
+        }
+
+        User saved = userRepository.save(user);
+        String roleName = roleRepository.findById(saved.getRoleId()).map(Role::getName).orElse(null);
+        return userService.toResponse(saved, roleName);
+    }
+
+    // Đổi mật khẩu tài khoản hiện tại và thu hồi toàn bộ refresh token cũ
+    @Transactional
+    public int changePassword(ChangePasswordRequest request) {
+        if (request == null || isBlank(request.oldPassword()) || isBlank(request.newPassword())) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Vui lòng nhập đầy đủ oldPassword và newPassword.");
+        }
+        UserService.validatePassword(request.newPassword());
+
+        Long currentUserId = AuthContext.require().userId();
+        User user = userService.getEntityById(currentUserId);
+
+        if (!passwordEncoder.matches(request.oldPassword(), user.getPasswordHash())) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Mật khẩu cũ không đúng.");
+        }
+        if (passwordEncoder.matches(request.newPassword(), user.getPasswordHash())) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Mật khẩu mới phải khác mật khẩu hiện tại.");
+        }
+
+        user.setPasswordHash(passwordEncoder.encode(request.newPassword()));
+        userRepository.save(user);
+        return revokeAllActiveTokens(currentUserId);
+    }
+
+    // Đăng xuất khỏi toàn bộ thiết bị bằng cách thu hồi mọi refresh token đang hoạt động của user hiện tại
+    @Transactional
+    public int logoutAll() {
+        Long currentUserId = AuthContext.require().userId();
+        return revokeAllActiveTokens(currentUserId);
+    }
+
+    // Thu hồi tất cả refresh token chưa bị revoked của một người dùng
+    private int revokeAllActiveTokens(Long userId) {
+        List<RefreshToken> activeTokens = refreshTokenRepository.findByUserId(userId).stream()
+                .filter(t -> !Boolean.TRUE.equals(t.getRevoked()))
+                .toList();
+        for (RefreshToken token : activeTokens) {
+            token.setRevoked(true);
+        }
+        if (!activeTokens.isEmpty()) {
+            refreshTokenRepository.saveAll(activeTokens);
+        }
+        return activeTokens.size();
     }
 
     // Sinh JWT access token và lưu refresh token mới vào bảng refresh_tokens

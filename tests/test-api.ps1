@@ -560,6 +560,200 @@ if ($Service -in @("all", "exam")) {
     Assert-Test $g "Don sach du lieu test exam_db -> 204" $cleanExam "cleanup failed"
 }
 
+# ============================================================================
+# NHOM TEST LUONG NGHIEP VU GIAI DOAN 2 (AUTH + LEARNING + EXAM FLOWS)
+# ============================================================================
+if ($Service -eq "all" -or $Service -eq "auth") {
+    $g = "FLOW-AUTH"
+    Write-Host "`n[$g] Profile / Doi mat khau / Logout-all..." -ForegroundColor Yellow
+
+    $flowUser = Invoke-Api POST "$AuthUrl/api/auth/register" $null @{
+        username = "flow_u_$randSuffix"
+        email = "flow_u_$randSuffix@ltw3.edu.vn"
+        password = "password1"
+        fullName = "Flow User Ban Dau"
+    }
+    Assert-Test $g "Dang ky user test flow -> 201" ($flowUser.Status -eq 201) "got $($flowUser.Status) $($flowUser.Raw)"
+    $flowUserId = $flowUser.Body.user.id
+    $flowToken = $flowUser.Body.accessToken
+
+    $updProf = Invoke-Api PUT "$AuthUrl/api/auth/me" $flowToken @{ fullName = "Flow User Da Cap Nhat"; avatarUrl = "https://example.com/a.png" }
+    Assert-Test $g "PUT /api/auth/me cap nhat ho so -> 200" ($updProf.Status -eq 200 -and $updProf.Body.fullName -eq "Flow User Da Cap Nhat") "got $($updProf.Status)"
+
+    $badPwd = Invoke-Api PUT "$AuthUrl/api/auth/change-password" $flowToken @{ oldPassword = "wrong"; newPassword = "newpassword123" }
+    Assert-Test $g "PUT /api/auth/change-password sai mat khau cu -> 400" ($badPwd.Status -eq 400) "got $($badPwd.Status)"
+
+    $chgPwd = Invoke-Api PUT "$AuthUrl/api/auth/change-password" $flowToken @{ oldPassword = "password1"; newPassword = "password2" }
+    Assert-Test $g "PUT /api/auth/change-password hop le -> 200" ($chgPwd.Status -eq 200 -and $chgPwd.Body.revokedTokens -ge 1) "got $($chgPwd.Status) $($chgPwd.Raw)"
+
+    $oldRefresh = Invoke-Api POST "$AuthUrl/api/auth/refresh" $null @{ refreshToken = $flowUser.Body.refreshToken }
+    Assert-Test $g "Refresh token cu sau khi doi mat khau -> 401" ($oldRefresh.Status -eq 401) "got $($oldRefresh.Status)"
+
+    $reLogin = Invoke-Api POST "$AuthUrl/api/auth/login" $null @{ usernameOrEmail = "flow_u_$randSuffix"; password = "password2" }
+    Assert-Test $g "Dang nhap bang mat khau moi -> 200" ($reLogin.Status -eq 200) "got $($reLogin.Status)"
+
+    $logoutAll = Invoke-Api POST "$AuthUrl/api/auth/logout-all" $reLogin.Body.accessToken
+    Assert-Test $g "POST /api/auth/logout-all -> 200" ($logoutAll.Status -eq 200 -and $logoutAll.Body.revokedTokens -ge 1) "got $($logoutAll.Status)"
+
+    $cleanFlowUser = (Invoke-Api DELETE "$AuthUrl/api/users/$flowUserId" $adminToken).Status -eq 204
+    Assert-Test $g "Don sach user test flow -> 204" $cleanFlowUser "cleanup failed"
+}
+
+if ($Service -eq "all" -or $Service -eq "learning") {
+    $g = "FLOW-LEARNING"
+    Write-Host "`n[$g] Join lop / Duyet thanh vien / Hoan thanh bai tinh progress / Overview..." -ForegroundColor Yellow
+
+    $randStr = "$randSuffix"
+    $short4 = if ($randStr.Length -ge 4) { $randStr.Substring($randStr.Length - 4) } else { $randStr }
+    $short6 = if ($randStr.Length -ge 6) { $randStr.Substring($randStr.Length - 6) } else { $randStr }
+    $fSubj = Invoke-Api POST "$LearningUrl/api/subjects" $teacherToken @{ code = "FLW$short4"; name = "Mon Flow Test" }
+    $fSubjId = $fSubj.Body.id
+    $joinCode = "FJ$short6".ToUpper()
+    $fClass = Invoke-Api POST "$LearningUrl/api/classrooms" $teacherToken @{ subjectId = $fSubjId; teacherId = 2; name = "Lop Flow Test"; joinCode = $joinCode }
+    $fClassId = $fClass.Body.id
+    $fSec = Invoke-Api POST "$LearningUrl/api/sections" $teacherToken @{ classroomId = $fClassId; title = "Chuong Flow"; orderIndex = 1 }
+    $fSecId = $fSec.Body.id
+    $fL1 = Invoke-Api POST "$LearningUrl/api/lessons" $teacherToken @{ sectionId = $fSecId; title = "Bai 1"; orderIndex = 1 }
+    $fL2 = Invoke-Api POST "$LearningUrl/api/lessons" $teacherToken @{ sectionId = $fSecId; title = "Bai 2"; orderIndex = 2 }
+
+    $joined = Invoke-Api POST "$LearningUrl/api/classrooms/join" $studentToken @{ joinCode = $joinCode }
+    Assert-Test $g "STUDENT POST /api/classrooms/join -> 201 (PENDING)" ($joined.Status -eq 201 -and $joined.Body.status -eq "PENDING") "got $($joined.Status) $($joined.Raw)"
+    $fMemId = $joined.Body.id
+
+    $dupJoin = Invoke-Api POST "$LearningUrl/api/classrooms/join" $studentToken @{ joinCode = $joinCode }
+    Assert-Test $g "STUDENT join trung lop -> 409" ($dupJoin.Status -eq 409) "got $($dupJoin.Status)"
+
+    $stuApprove = Invoke-Api PATCH "$LearningUrl/api/classroom-members/$fMemId/status" $studentToken @{ status = "APPROVED" }
+    Assert-Test $g "STUDENT tu duyet thanh vien -> 403" ($stuApprove.Status -eq 403) "got $($stuApprove.Status)"
+
+    $approved = Invoke-Api PATCH "$LearningUrl/api/classroom-members/$fMemId/status" $teacherToken @{ status = "APPROVED" }
+    Assert-Test $g "TEACHER duyet thanh vien -> 200 (APPROVED)" ($approved.Status -eq 200 -and $approved.Body.status -eq "APPROVED") "got $($approved.Status)"
+
+    $comp1 = Invoke-Api POST "$LearningUrl/api/lessons/$($fL1.Body.id)/complete" $studentToken @{ isCompleted = $true }
+    Assert-Test $g "STUDENT hoan thanh 1/2 bai -> progressPercent=50" ($comp1.Status -eq 200 -and [double]$comp1.Body.progressPercent -eq 50) "got $($comp1.Status) $($comp1.Raw)"
+
+    $comp2 = Invoke-Api POST "$LearningUrl/api/lessons/$($fL2.Body.id)/complete" $studentToken @{ isCompleted = $true }
+    Assert-Test $g "STUDENT hoan thanh 2/2 bai -> progressPercent=100" ($comp2.Status -eq 200 -and [double]$comp2.Body.progressPercent -eq 100) "got $($comp2.Status) $($comp2.Raw)"
+
+    $ov = Invoke-Api GET "$LearningUrl/api/classrooms/$fClassId/overview" $studentToken
+    Assert-Test $g "GET /api/classrooms/{id}/overview -> 200 (approved=1, lessons=2)" (
+        $ov.Status -eq 200 -and $ov.Body.approvedMemberCount -eq 1 -and $ov.Body.sections.Count -eq 1 -and $ov.Body.sections[0].lessons.Count -eq 2
+    ) "got $($ov.Status) $($ov.Raw)"
+
+    # Don sach du lieu test learning flow (cascade theo subject/classroom)
+    $cleanLearnFlow = (
+        (Invoke-Api DELETE "$LearningUrl/api/classrooms/$fClassId" $teacherToken).Status -eq 204 -and
+        (Invoke-Api DELETE "$LearningUrl/api/subjects/$fSubjId" $teacherToken).Status -eq 204
+    )
+    Assert-Test $g "Don sach du lieu test learning flow -> 204" $cleanLearnFlow "cleanup failed"
+}
+
+if ($Service -eq "all" -or $Service -eq "exam") {
+    $g = "FLOW-EXAM"
+    Write-Host "`n[$g] Start (an dap an) -> Save -> Submit (cham diem tu dong) -> Result -> ReviewWrong -> ReadAll..." -ForegroundColor Yellow
+
+    $stuFlowUser = Invoke-Api POST "$AuthUrl/api/auth/register" $null @{
+        username = "ex_stu_$randSuffix"
+        email = "ex_stu_$randSuffix@ltw3.edu.vn"
+        password = "password1"
+        fullName = "Exam Flow Student"
+    }
+    $exStuId = $stuFlowUser.Body.user.id
+    $exStuToken = $stuFlowUser.Body.accessToken
+
+    # Tao 3 cau hoi du 3 loai: SINGLE_CHOICE, MULTIPLE_CHOICE, FILL_BLANK
+    $qSingle = (Invoke-Api POST "$ExamUrl/api/questions" $teacherToken @{
+        subjectId = 99; sectionTag = "FlowTopicA"; type = "SINGLE_CHOICE"; difficulty = "EASY"
+        contentHtml = "<p>1 + 1 = ?</p>"
+        optionsJson = '[{"key":"A","text":"1","correct":false},{"key":"B","text":"2","correct":true}]'
+        explanationHtml = "<p>1+1=2</p>"
+    }).Body
+    $qMulti = (Invoke-Api POST "$ExamUrl/api/questions" $teacherToken @{
+        subjectId = 99; sectionTag = "FlowTopicA"; type = "MULTIPLE_CHOICE"; difficulty = "MEDIUM"
+        contentHtml = "<p>Chon so chan:</p>"
+        optionsJson = '[{"key":"A","text":"2","correct":true},{"key":"B","text":"3","correct":false},{"key":"C","text":"4","correct":true}]'
+    }).Body
+    $qFill = (Invoke-Api POST "$ExamUrl/api/questions" $teacherToken @{
+        subjectId = 99; sectionTag = "FlowTopicB"; type = "FILL_BLANK"; difficulty = "EASY"
+        contentHtml = "<p>Thu do Viet Nam?</p>"
+        optionsJson = '[{"key":"ANSWER","text":"Ha Noi","correct":true}]'
+    }).Body
+
+    $qIdsJson = '["' + $qSingle.id + '","' + $qMulti.id + '","' + $qFill.id + '"]'
+    $fExam = (Invoke-Api POST "$ExamUrl/api/mock-exams" $teacherToken @{
+        title = "De Flow Test $randSuffix"; subjectId = 99; examType = "PRACTICE"
+        durationMinutes = 15; totalQuestions = 3; passScore = 5.0; isPublic = $true; questionIds = $qIdsJson
+    }).Body
+
+    # 1. Start exam -> kiem tra khong lo truong "correct"
+    $started = Invoke-Api POST "$ExamUrl/api/exam-attempts/start" $exStuToken @{ mockExamId = $fExam.id; mode = "PRACTICE" }
+    $hasCorrectLeak = ($started.Body.questions | Where-Object { $_.optionsJson -match '"correct"' }).Count -gt 0
+    Assert-Test $g "POST /api/exam-attempts/start -> 201 (an co correct)" ($started.Status -eq 201 -and -not $hasCorrectLeak -and $started.Body.questions.Count -eq 3) "got $($started.Status) leak=$hasCorrectLeak"
+    $fAttemptId = $started.Body.attempt.id
+
+    # 2. Resume exam khi con IN_PROGRESS
+    $resumed = Invoke-Api POST "$ExamUrl/api/exam-attempts/start" $exStuToken @{ mockExamId = $fExam.id }
+    Assert-Test $g "Start lai khi IN_PROGRESS -> khoi phuc dung attemptId" ($resumed.Status -eq 201 -and $resumed.Body.attempt.id -eq $fAttemptId) "got $($resumed.Body.attempt.id)"
+
+    # 3. Save nhap (dung 2/3 cau: SINGLE dung, MULTI dung nguoc thu tu C,A, FILL sai)
+    $draftMap = @{
+        $qSingle.id = "B"
+        $qMulti.id  = "c, a"
+        $qFill.id   = "Sai roi"
+    }
+    $savedDraft = Invoke-Api PUT "$ExamUrl/api/exam-sessions/$fAttemptId/save" $exStuToken @{ answers = $draftMap }
+    Assert-Test $g "PUT /api/exam-sessions/{id}/save -> 200" ($savedDraft.Status -eq 200 -and $savedDraft.Body.answersJson -match "Sai roi") "got $($savedDraft.Status)"
+
+    # 4. Submit (khong truyen answers -> lay tu session da save)
+    $submitted = Invoke-Api POST "$ExamUrl/api/exam-attempts/$fAttemptId/submit" $exStuToken @{ flaggedQuestionIds = @($qFill.id) }
+    Assert-Test $g "POST /api/exam-attempts/{id}/submit -> 200 (2/3 dung = 6.67, passed=true)" (
+        $submitted.Status -eq 200 -and $submitted.Body.attempt.totalCorrect -eq 2 -and [double]$submitted.Body.attempt.score -eq 6.67 -and $submitted.Body.passed -eq $true
+    ) "got $($submitted.Status) $($submitted.Raw)"
+
+    # 5. Xac minh session da bi xoa & 4 bang phu da tu dong cap nhat
+    $sessGone = Invoke-Api GET "$ExamUrl/api/exam-sessions/$fAttemptId" $exStuToken
+    Assert-Test $g "Sau submit, exam_sessions da xoa -> 404" ($sessGone.Status -eq 404) "got $($sessGone.Status)"
+
+    $resView = Invoke-Api GET "$ExamUrl/api/exam-attempts/$fAttemptId/result" $exStuToken
+    Assert-Test $g "GET /api/exam-attempts/{id}/result -> 200 (co details)" ($resView.Status -eq 200 -and $resView.Body.details.Count -eq 3) "got $($resView.Status)"
+
+    $wrongs = (Invoke-Api GET "$ExamUrl/api/wrong-questions?subjectId=99" $exStuToken).Body
+    Assert-Test $g "Tu dong cap nhat user_wrong_questions (1 cau sai)" ($wrongs.Count -eq 1 -and $wrongs[0].questionId -eq $qFill.id) "count=$($wrongs.Count)"
+
+    $lbEntries = (Invoke-Api GET "$ExamUrl/api/leaderboard?mockExamId=$($fExam.id)" $exStuToken).Body
+    Assert-Test $g "Tu dong cap nhat exam_leaderboard (bestScore=6.67)" ($lbEntries.Count -eq 1 -and [double]$lbEntries[0].bestScore -eq 6.67) "count=$($lbEntries.Count)"
+
+    $stats = (Invoke-Api GET "$ExamUrl/api/topic-stats?subjectId=99" $exStuToken).Body
+    Assert-Test $g "Tu dong cap nhat user_topic_stats (2 chuyen de)" ($stats.Count -eq 2) "count=$($stats.Count)"
+
+    $notifs = @((Invoke-Api GET "$ExamUrl/api/notifications?isRead=false" $exStuToken).Body)
+    $examResNotifs = @($notifs | Where-Object { $_.type -eq "EXAM_RESULT" })
+    Assert-Test $g "Tu dong tao notification EXAM_RESULT" ($notifs.Count -ge 1 -and $examResNotifs.Count -ge 1) "count=$($notifs.Count)"
+
+    # 6. Read all notifications
+    $readAll = Invoke-Api PATCH "$ExamUrl/api/notifications/read-all" $exStuToken
+    Assert-Test $g "PATCH /api/notifications/read-all -> 200" ($readAll.Status -eq 200 -and $readAll.Body.updatedCount -ge 1) "got $($readAll.Status) $($readAll.Raw)"
+
+    # 7. Tao de on tap cau sai
+    $reviewExam = Invoke-Api POST "$ExamUrl/api/mock-exams/review-wrong" $exStuToken @{ subjectId = 99; limit = 5 }
+    Assert-Test $g "POST /api/mock-exams/review-wrong -> 201 (1 cau)" ($reviewExam.Status -eq 201 -and $reviewExam.Body.totalQuestions -eq 1) "got $($reviewExam.Status) $($reviewExam.Raw)"
+
+    # Don sach du lieu test exam flow
+    [void](Invoke-Api DELETE "$ExamUrl/api/mock-exams/$($reviewExam.Body.id)" $teacherToken)
+    foreach ($n in (Invoke-Api GET "$ExamUrl/api/notifications?userId=$exStuId" $adminToken).Body) {
+        [void](Invoke-Api DELETE "$ExamUrl/api/notifications/$($n.id)" $teacherToken)
+    }
+    foreach ($ts in (Invoke-Api GET "$ExamUrl/api/topic-stats?studentId=$exStuId" $teacherToken).Body) {
+        [void](Invoke-Api DELETE "$ExamUrl/api/topic-stats/$($ts.id)" $teacherToken)
+    }
+    [void](Invoke-Api DELETE "$ExamUrl/api/mock-exams/$($fExam.id)" $teacherToken)
+    [void](Invoke-Api DELETE "$ExamUrl/api/questions/$($qSingle.id)" $teacherToken)
+    [void](Invoke-Api DELETE "$ExamUrl/api/questions/$($qMulti.id)" $teacherToken)
+    [void](Invoke-Api DELETE "$ExamUrl/api/questions/$($qFill.id)" $teacherToken)
+    [void](Invoke-Api DELETE "$AuthUrl/api/users/$exStuId" $adminToken)
+    Assert-Test $g "Don sach du lieu test exam flow" $true "ok"
+}
+
 # Don sach 3 refresh token tao luc login dau script
 $allToks = (Invoke-Api GET "$AuthUrl/api/refresh-tokens" $adminToken).Body
 foreach ($tokVal in @($adminRefresh, $teacherRefresh, $studentRefresh)) {
