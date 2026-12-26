@@ -1,51 +1,63 @@
-# LTW3 — Giao diện Cổng Quản Trị (`ADMIN` & `TEACHER`)
+# LTW3 — Giao diện Cổng Quản Trị (React + Vite / Node.js)
 
-Giao diện trang quản trị xây dựng theo chuẩn **`pbakaus/impeccable` (chế độ `Operate`)** với hệ màu **OKLCH 60-30-10** học thuật, không cần bước build phức tạp (`node_modules` = 0).
+Giao diện trang quản trị dành cho **`ADMIN`** và **`TEACHER`**, xây dựng bằng **React 19 + Vite 6** theo chuẩn **`pbakaus/impeccable` (chế độ `Operate`)** với hệ màu **OKLCH 60-30-10** học thuật.
 
-## Cách chạy nhanh
+## Yêu cầu & Cách chạy
 
-Mở terminal tại thư mục gốc `D:\ltw3` và chạy:
+Yêu cầu: **Node.js 18.19+** (dự án đang dùng Node.js 24).
 
 ```powershell
-node frontend/admin/server.mjs
+cd frontend/admin
+npm install
+npm run dev
 ```
 
-Sau đó mở trình duyệt tại: **`http://localhost:3000`** *(có thể đổi cổng bằng biến môi trường `ADMIN_UI_PORT`)*.
+Mở trình duyệt tại **`http://localhost:3000`** *(hoặc chạy `npm run build` để đóng gói bản production vào thư mục `dist/`)*.
+
+> Muốn khởi chạy nhanh cả MySQL + 3 Spring Boot service + React Admin UI bằng 1 lệnh từ thư mục gốc `D:\ltw3`:
+> ```powershell
+> powershell -ExecutionPolicy Bypass -File .\scripts\start-all.ps1
+> ```
 
 ## Hai chế độ sử dụng
 
 1. **Kết nối trực tiếp 3 Spring Boot backend (mặc định)**:
-   - Đảm bảo 3 service đang chạy ở `8081` (`auth-user-service`), `8082` (`classroom-learning-service`), `8083` (`exam-service`).
-   - Đăng nhập bằng tài khoản seed: `admin` / `password` hoặc `gv_an` / `password`.
-   - Giao diện tự động gửi `Authorization: Bearer <accessToken>`, tự làm mới token qua `/api/auth/refresh` khi hết hạn và chặn tài khoản `STUDENT`.
+   - Khởi chạy 3 service ở `8081` (`auth-user-service`), `8082` (`classroom-learning-service`), `8083` (`exam-service`).
+   - Đăng nhập bằng `admin` / `password` hoặc `gv_an` / `password`.
+   - Tự động đính kèm `Authorization: Bearer <accessToken>`, tự làm mới token qua `/api/auth/refresh` khi hết hạn và chặn vai trò `STUDENT`.
 2. **Chế độ Xem trước (Seed LTW3)**:
-   - Bấm **Xem trước (ADMIN)** hoặc **Xem trước (TEACHER)** ngay trên màn hình đăng nhập để kiểm thử toàn bộ giao diện, phân quyền RBAC và thao tác CRUD trên bộ dữ liệu mẫu mà không cần bật backend.
+   - Bấm **Xem trước (ADMIN)** hoặc **Xem trước (TEACHER)** ngay trên màn hình đăng nhập để xem và thao tác CRUD trên dữ liệu mẫu mà không cần bật backend.
 
-## Cấu trúc thư mục
+## Cấu trúc dự án
 
 ```text
 frontend/admin/
-├── PRODUCT.md           # Mô tả sản phẩm & vai trò vận hành (Impeccable)
-├── DESIGN.md            # Quy chuẩn màu OKLCH, typography & chống AI slop
-├── server.mjs           # Máy chủ tĩnh Node.js siêu nhẹ (mặc định cổng 3000)
-├── index.html           # Trang gốc tải font Be Vietnam Pro & JetBrains Mono
-├── css/
-│   ├── tokens.css       # Bảng token OKLCH Light/Dark Mode (60-30-10)
-│   ├── layout.css       # Khung Login, Sidebar Slate-Navy, Topbar & Responsive
-│   └── components.css   # Bảng dữ liệu, Metric Strip, Drawer, Modal, Badge, Skeleton
-└── js/
-    ├── app.js           # Điều phối shell, phân quyền sidebar, theme & routing
-    ├── api.js           # Client gọi 3 service + tự refresh JWT + Preview router
-    ├── store.js         # Trạng thái phiên, cấu hình URL và hàm tra cứu ID chéo
-    ├── seedData.js      # Dữ liệu seed khớp 100% 2 file SQL trong database/
-    ├── ui.js            # Icon SVG, Badge ngữ nghĩa, Drawer, Modal xác nhận, Toast
+├── package.json              # Dự án Node.js (React 19 + Vite 6)
+├── vite.config.js            # Cấu hình Vite dev/preview trên cổng 3000
+├── index.html                # Trang gốc tải Be Vietnam Pro & JetBrains Mono
+├── PRODUCT.md                # Đặc tả sản phẩm & vai trò vận hành (Impeccable)
+├── DESIGN.md                 # Quy chuẩn OKLCH, typography & chống AI slop
+└── src/
+    ├── main.jsx              # Điểm khởi chạy React
+    ├── App.jsx               # Shell ứng dụng, Sidebar phân quyền, Topbar, O(1) lookup Map
+    ├── styles/
+    │   ├── tokens.css        # Hệ màu OKLCH Light/Dark Mode (60-30-10)
+    │   ├── layout.css        # Login, Sidebar Slate-Navy, Topbar & Responsive
+    │   └── components.css    # Bảng dữ liệu, Metric Strip, Drawer, Modal, Badge, Skeleton
+    ├── lib/
+    │   ├── api.js            # Client kết nối 3 service + tự refresh JWT + Preview mode
+    │   ├── formatters.js     # Định dạng ngày giờ, ánh xạ trạng thái LTW3
+    │   └── seedData.js       # Bộ dữ liệu seed đồng bộ 2 file SQL trong database/
+    ├── components/
+    │   ├── Icons.jsx         # Bộ icon SVG 1.75px nhẹ (không kéo barrel nặng)
+    │   └── Primitives.jsx    # StatusBadge, ProgressBar, Drawer, ConfirmModal, ToastStack
     └── views/
-        ├── login.js     # Màn hình đăng nhập & cấu hình URL 3 service
-        ├── overview.js  # Tổng quan vận hành & hàng đợi duyệt lớp 1 chạm
-        ├── users.js     # Người dùng, Vai trò, Refresh Token (chỉ ADMIN)
-        ├── classrooms.js# Lớp học, Môn học, Thành viên & Drawer Tổng quan lớp
-        ├── curriculum.js# Cây Chương -> Bài học, Lịch học, Bài tập lớp
-        ├── exams.js     # Ngân hàng câu hỏi (Option Builder) & Đề thi mẫu
-        ├── schedules.js # Lịch thi & Giám sát lượt thi / Chi tiết kết quả
-        └── insights.js  # Bảng xếp hạng, Thống kê chuyên đề & Thông báo
+        ├── LoginView.jsx     # Đăng nhập & cấu hình URL 3 service
+        ├── OverviewView.jsx  # Tổng quan vận hành & hàng đợi duyệt lớp 1 chạm
+        ├── UsersView.jsx     # Người dùng, Vai trò, Refresh Token (chỉ ADMIN)
+        ├── ClassroomsView.jsx# Lớp học, Môn học, Thành viên & Drawer Tổng quan lớp
+        ├── CurriculumView.jsx# Cây Chương -> Bài học, Lịch học, Bài tập lớp
+        ├── ExamsView.jsx     # Ngân hàng câu hỏi (Option Builder) & Đề thi mẫu
+        ├── SchedulesView.jsx # Lịch thi & Giám sát lượt thi / Chi tiết kết quả
+        └── InsightsView.jsx  # Bảng xếp hạng, Thống kê chuyên đề & Thông báo
 ```
