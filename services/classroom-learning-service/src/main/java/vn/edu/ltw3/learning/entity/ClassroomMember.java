@@ -28,6 +28,15 @@ public class ClassroomMember {
     @Column(name = "joined_at", nullable = false, updatable = false)
     private LocalDateTime joinedAt;
 
+    @Transient
+    private String studentName;
+
+    @Transient
+    private String studentEmail;
+
+    @Transient
+    private String studentAvatarUrl;
+
     @PrePersist
     protected void initDefaults() {
         if (status == null) {
@@ -53,4 +62,10 @@ public class ClassroomMember {
     public void setProgressPercent(BigDecimal progressPercent) { this.progressPercent = progressPercent; }
     public LocalDateTime getJoinedAt() { return joinedAt; }
     public void setJoinedAt(LocalDateTime joinedAt) { this.joinedAt = joinedAt; }
+    public String getStudentName() { return studentName; }
+    public void setStudentName(String studentName) { this.studentName = studentName; }
+    public String getStudentEmail() { return studentEmail; }
+    public void setStudentEmail(String studentEmail) { this.studentEmail = studentEmail; }
+    public String getStudentAvatarUrl() { return studentAvatarUrl; }
+    public void setStudentAvatarUrl(String studentAvatarUrl) { this.studentAvatarUrl = studentAvatarUrl; }
 }

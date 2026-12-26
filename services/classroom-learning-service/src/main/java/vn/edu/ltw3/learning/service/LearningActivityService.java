@@ -5,9 +5,11 @@ import java.time.LocalTime;
 import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import vn.edu.ltw3.learning.client.ExamServiceClient;
 import vn.edu.ltw3.learning.config.AuthContext;
 import vn.edu.ltw3.learning.config.AuthPrincipal;
 import vn.edu.ltw3.learning.config.LearningApiException;
+import vn.edu.ltw3.learning.dto.MockExamSummaryDto;
 import vn.edu.ltw3.learning.entity.*;
 import vn.edu.ltw3.learning.repository.*;
 
@@ -20,19 +22,25 @@ public class LearningActivityService {
     private final LessonProgressRepository progressRepo;
     private final ClassScheduleRepository scheduleRepo;
     private final ClassroomAssignmentRepository assignmentRepo;
+    private final ClassroomMemberRepository memberRepo;
+    private final ExamServiceClient examClient;
 
     public LearningActivityService(
             CourseCatalogService catalogService,
             LessonRepository lessonRepo,
             LessonProgressRepository progressRepo,
             ClassScheduleRepository scheduleRepo,
-            ClassroomAssignmentRepository assignmentRepo
+            ClassroomAssignmentRepository assignmentRepo,
+            ClassroomMemberRepository memberRepo,
+            ExamServiceClient examClient
     ) {
         this.catalogService = catalogService;
         this.lessonRepo = lessonRepo;
         this.progressRepo = progressRepo;
         this.scheduleRepo = scheduleRepo;
         this.assignmentRepo = assignmentRepo;
+        this.memberRepo = memberRepo;
+        this.examClient = examClient;
     }
 
     // --- Lessons ---
@@ -258,7 +266,7 @@ public class LearningActivityService {
                 .orElseThrow(() -> new LearningApiException(HttpStatus.NOT_FOUND, "Không tìm thấy bài tập id=" + id));
     }
 
-    // Tạo bài tập mới gắn với một đề thi mẫu (chỉ TEACHER/ADMIN, kiểm tra hạn nộp và maxAttempts >= 1)
+    // Tạo bài tập mới gắn với một đề thi mẫu (xác thực mockExamId bên exam-service và tự gửi thông báo ASSIGNMENT cho sinh viên APPROVED)
     public ClassroomAssignment createAssignment(ClassroomAssignment payload) {
         AuthContext.requireTeacherOrAdmin();
         if (payload.getClassroomId() == null || payload.getMockExamId() == null || payload.getMockExamId().isBlank()
@@ -266,17 +274,28 @@ public class LearningActivityService {
             throw new LearningApiException(HttpStatus.BAD_REQUEST, "classroomId, mockExamId và title là bắt buộc.");
         }
         validateAssignmentDatesAndAttempts(payload.getStartTime(), payload.getDeadline(), payload.getMaxAttempts());
-        catalogService.getClassroom(payload.getClassroomId());
+        Classroom classroom = catalogService.getClassroom(payload.getClassroomId());
         if (payload.getSectionId() != null) {
             catalogService.getSection(payload.getSectionId());
         }
+        String mockExamId = payload.getMockExamId().trim();
+        MockExamSummaryDto mockExam = examClient.verifyMockExamExists(mockExamId);
+
         payload.setId(null);
-        payload.setMockExamId(payload.getMockExamId().trim());
+        payload.setMockExamId(mockExamId);
         payload.setTitle(payload.getTitle().trim());
-        return assignmentRepo.save(payload);
+        ClassroomAssignment saved = assignmentRepo.save(payload);
+
+        List<Long> approvedStudentIds = memberRepo
+                .findByClassroomIdAndStatus(classroom.getId(), MemberStatus.APPROVED)
+                .stream()
+                .map(ClassroomMember::getStudentId)
+                .toList();
+        examClient.sendAssignmentNotifications(approvedStudentIds, saved, classroom.getName(), mockExam.title());
+        return saved;
     }
 
-    // Cập nhật hạn nộp, số lượt làm tối đa hoặc đề thi của bài tập (chỉ TEACHER/ADMIN)
+    // Cập nhật hạn nộp, số lượt làm tối đa hoặc đề thi của bài tập (chỉ TEACHER/ADMIN, xác thực mockExamId nếu thay đổi)
     public ClassroomAssignment updateAssignment(Long id, ClassroomAssignment payload) {
         AuthContext.requireTeacherOrAdmin();
         ClassroomAssignment current = getAssignment(id);
@@ -285,7 +304,11 @@ public class LearningActivityService {
             current.setSectionId(payload.getSectionId());
         }
         if (payload.getMockExamId() != null && !payload.getMockExamId().isBlank()) {
-            current.setMockExamId(payload.getMockExamId().trim());
+            String nextMockExamId = payload.getMockExamId().trim();
+            if (!nextMockExamId.equals(current.getMockExamId())) {
+                examClient.verifyMockExamExists(nextMockExamId);
+            }
+            current.setMockExamId(nextMockExamId);
         }
         if (payload.getTitle() != null && !payload.getTitle().isBlank()) {
             current.setTitle(payload.getTitle().trim());

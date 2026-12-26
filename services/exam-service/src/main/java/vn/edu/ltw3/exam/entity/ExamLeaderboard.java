@@ -24,6 +24,15 @@ public class ExamLeaderboard {
     @Column(name = "updated_at", nullable = false)
     private LocalDateTime updatedAt;
 
+    @Transient
+    private String studentName;
+
+    @Transient
+    private String studentEmail;
+
+    @Transient
+    private String studentAvatarUrl;
+
     @PrePersist
     protected void initDefaults() {
         if (updatedAt == null) {
@@ -46,4 +55,10 @@ public class ExamLeaderboard {
     public void setBestScore(BigDecimal bestScore) { this.bestScore = bestScore; }
     public LocalDateTime getUpdatedAt() { return updatedAt; }
     public void setUpdatedAt(LocalDateTime updatedAt) { this.updatedAt = updatedAt; }
+    public String getStudentName() { return studentName; }
+    public void setStudentName(String studentName) { this.studentName = studentName; }
+    public String getStudentEmail() { return studentEmail; }
+    public void setStudentEmail(String studentEmail) { this.studentEmail = studentEmail; }
+    public String getStudentAvatarUrl() { return studentAvatarUrl; }
+    public void setStudentAvatarUrl(String studentAvatarUrl) { this.studentAvatarUrl = studentAvatarUrl; }
 }

@@ -2,12 +2,16 @@ package vn.edu.ltw3.learning.service;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.regex.Pattern;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import vn.edu.ltw3.learning.client.AuthServiceClient;
 import vn.edu.ltw3.learning.config.AuthContext;
 import vn.edu.ltw3.learning.config.AuthPrincipal;
 import vn.edu.ltw3.learning.config.LearningApiException;
+import vn.edu.ltw3.learning.dto.UserSummaryDto;
 import vn.edu.ltw3.learning.entity.*;
 import vn.edu.ltw3.learning.repository.*;
 
@@ -22,17 +26,20 @@ public class CourseCatalogService {
     private final ClassroomRepository classroomRepo;
     private final ClassroomMemberRepository memberRepo;
     private final SectionRepository sectionRepo;
+    private final AuthServiceClient authClient;
 
     public CourseCatalogService(
             SubjectRepository subjectRepo,
             ClassroomRepository classroomRepo,
             ClassroomMemberRepository memberRepo,
-            SectionRepository sectionRepo
+            SectionRepository sectionRepo,
+            AuthServiceClient authClient
     ) {
         this.subjectRepo = subjectRepo;
         this.classroomRepo = classroomRepo;
         this.memberRepo = memberRepo;
         this.sectionRepo = sectionRepo;
+        this.authClient = authClient;
     }
 
     // --- Subjects ---
@@ -93,24 +100,27 @@ public class CourseCatalogService {
     }
 
     // --- Classrooms ---
-    // Lấy danh sách lớp học (hỗ trợ lọc theo joinCode, subjectId hoặc teacherId)
+    // Lấy danh sách lớp học (hỗ trợ lọc theo joinCode, subjectId hoặc teacherId) kèm tên giảng viên từ auth-user-service
     public List<Classroom> listClassrooms(Long subjectId, Long teacherId, String joinCode) {
+        List<Classroom> result;
         if (joinCode != null && !joinCode.isBlank()) {
-            return classroomRepo.findByJoinCode(joinCode.trim().toUpperCase()).map(List::of).orElse(List.of());
+            result = classroomRepo.findByJoinCode(joinCode.trim().toUpperCase()).map(List::of).orElse(List.of());
+        } else if (subjectId != null) {
+            result = classroomRepo.findBySubjectId(subjectId);
+        } else if (teacherId != null) {
+            result = classroomRepo.findByTeacherId(teacherId);
+        } else {
+            result = classroomRepo.findAll();
         }
-        if (subjectId != null) {
-            return classroomRepo.findBySubjectId(subjectId);
-        }
-        if (teacherId != null) {
-            return classroomRepo.findByTeacherId(teacherId);
-        }
-        return classroomRepo.findAll();
+        return enrichClassrooms(result);
     }
 
-    // Lấy chi tiết một lớp học theo id
+    // Lấy chi tiết một lớp học theo id kèm tên giảng viên từ auth-user-service
     public Classroom getClassroom(Long id) {
-        return classroomRepo.findById(id)
+        Classroom classroom = classroomRepo.findById(id)
                 .orElseThrow(() -> new LearningApiException(HttpStatus.NOT_FOUND, "Không tìm thấy lớp học id=" + id));
+        enrichClassrooms(List.of(classroom));
+        return classroom;
     }
 
     // Tạo lớp học mới (chỉ TEACHER/ADMIN, kiểm tra môn học tồn tại và định dạng/trùng mã joinCode)
@@ -169,35 +179,36 @@ public class CourseCatalogService {
     }
 
     // --- Classroom Members ---
-    // Lấy danh sách thành viên lớp (TEACHER/ADMIN xem tất cả; STUDENT chỉ xem bản ghi của chính mình)
+    // Lấy danh sách thành viên lớp (TEACHER/ADMIN xem tất cả; STUDENT chỉ xem bản ghi của chính mình) kèm tên/email sinh viên
     public List<ClassroomMember> listMembers(Long classroomId, Long studentId, MemberStatus status) {
         AuthPrincipal actor = AuthContext.require();
+        List<ClassroomMember> result;
         if (!actor.isTeacherOrAdmin()) {
             if (studentId != null && !actor.userId().equals(studentId)) {
                 throw new LearningApiException(HttpStatus.FORBIDDEN, "Sinh viên chỉ được xem thông tin tham gia lớp của chính mình.");
             }
-            return memberRepo.findByStudentId(actor.userId()).stream()
+            result = memberRepo.findByStudentId(actor.userId()).stream()
                     .filter(m -> classroomId == null || classroomId.equals(m.getClassroomId()))
                     .filter(m -> status == null || status == m.getStatus())
                     .toList();
+        } else if (classroomId != null && status != null) {
+            result = memberRepo.findByClassroomIdAndStatus(classroomId, status);
+        } else if (classroomId != null) {
+            result = memberRepo.findByClassroomId(classroomId);
+        } else if (studentId != null) {
+            result = memberRepo.findByStudentId(studentId);
+        } else {
+            result = memberRepo.findAll();
         }
-        if (classroomId != null && status != null) {
-            return memberRepo.findByClassroomIdAndStatus(classroomId, status);
-        }
-        if (classroomId != null) {
-            return memberRepo.findByClassroomId(classroomId);
-        }
-        if (studentId != null) {
-            return memberRepo.findByStudentId(studentId);
-        }
-        return memberRepo.findAll();
+        return enrichMembers(result);
     }
 
-    // Lấy chi tiết thành viên lớp theo id (TEACHER/ADMIN hoặc chính sinh viên đó)
+    // Lấy chi tiết thành viên lớp theo id (TEACHER/ADMIN hoặc chính sinh viên đó) kèm tên/email sinh viên
     public ClassroomMember getMember(Long id) {
         ClassroomMember member = memberRepo.findById(id)
                 .orElseThrow(() -> new LearningApiException(HttpStatus.NOT_FOUND, "Không tìm thấy thành viên lớp id=" + id));
         AuthContext.requireSelfOrTeacherOrAdmin(member.getStudentId());
+        enrichMembers(List.of(member));
         return member;
     }
 
@@ -325,5 +336,48 @@ public class CourseCatalogService {
         if (progress.compareTo(BigDecimal.ZERO) < 0 || progress.compareTo(new BigDecimal("100")) > 0) {
             throw new LearningApiException(HttpStatus.BAD_REQUEST, "progressPercent phải nằm trong khoảng từ 0 đến 100.");
         }
+    }
+
+    // Ghép tên và email giảng viên từ auth-user-service vào danh sách lớp học
+    private List<Classroom> enrichClassrooms(List<Classroom> classrooms) {
+        if (classrooms == null || classrooms.isEmpty()) {
+            return classrooms;
+        }
+        List<Long> teacherIds = classrooms.stream()
+                .map(Classroom::getTeacherId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        Map<Long, UserSummaryDto> users = authClient.getUsersByIds(teacherIds);
+        for (Classroom classroom : classrooms) {
+            UserSummaryDto teacher = users.get(classroom.getTeacherId());
+            if (teacher != null) {
+                classroom.setTeacherName(teacher.fullName());
+                classroom.setTeacherEmail(teacher.email());
+            }
+        }
+        return classrooms;
+    }
+
+    // Ghép tên, email và ảnh đại diện sinh viên từ auth-user-service vào danh sách thành viên lớp
+    private List<ClassroomMember> enrichMembers(List<ClassroomMember> members) {
+        if (members == null || members.isEmpty()) {
+            return members;
+        }
+        List<Long> studentIds = members.stream()
+                .map(ClassroomMember::getStudentId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        Map<Long, UserSummaryDto> users = authClient.getUsersByIds(studentIds);
+        for (ClassroomMember member : members) {
+            UserSummaryDto student = users.get(member.getStudentId());
+            if (student != null) {
+                member.setStudentName(student.fullName());
+                member.setStudentEmail(student.email());
+                member.setStudentAvatarUrl(student.avatarUrl());
+            }
+        }
+        return members;
     }
 }

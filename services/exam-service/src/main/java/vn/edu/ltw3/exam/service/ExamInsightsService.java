@@ -2,11 +2,15 @@ package vn.edu.ltw3.exam.service;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import vn.edu.ltw3.exam.client.AuthServiceClient;
 import vn.edu.ltw3.exam.config.AuthContext;
 import vn.edu.ltw3.exam.config.AuthPrincipal;
 import vn.edu.ltw3.exam.config.ExamApiException;
+import vn.edu.ltw3.exam.dto.UserSummaryDto;
 import vn.edu.ltw3.exam.entity.*;
 import vn.edu.ltw3.exam.repository.*;
 
@@ -18,35 +22,42 @@ public class ExamInsightsService {
     private final ExamLeaderboardRepository leaderboardRepo;
     private final UserTopicStatRepository topicStatRepo;
     private final NotificationRepository notificationRepo;
+    private final AuthServiceClient authClient;
 
     public ExamInsightsService(
             QuestionBankService bankService,
             ExamLeaderboardRepository leaderboardRepo,
             UserTopicStatRepository topicStatRepo,
-            NotificationRepository notificationRepo
+            NotificationRepository notificationRepo,
+            AuthServiceClient authClient
     ) {
         this.bankService = bankService;
         this.leaderboardRepo = leaderboardRepo;
         this.topicStatRepo = topicStatRepo;
         this.notificationRepo = notificationRepo;
+        this.authClient = authClient;
     }
 
     // --- Leaderboard ---
-    // Lấy bảng xếp hạng (sắp xếp giảm dần theo điểm cao nhất nếu lọc theo mockExamId)
+    // Lấy bảng xếp hạng (sắp xếp giảm dần theo điểm cao nhất nếu lọc theo mockExamId) kèm tên/email sinh viên từ auth-user-service
     public List<ExamLeaderboard> listLeaderboard(String mockExamId, Long studentId) {
+        List<ExamLeaderboard> result;
         if (mockExamId != null && !mockExamId.isBlank()) {
-            return leaderboardRepo.findByMockExamIdOrderByBestScoreDesc(mockExamId.trim());
+            result = leaderboardRepo.findByMockExamIdOrderByBestScoreDesc(mockExamId.trim());
+        } else if (studentId != null) {
+            result = leaderboardRepo.findByStudentId(studentId);
+        } else {
+            result = leaderboardRepo.findAll();
         }
-        if (studentId != null) {
-            return leaderboardRepo.findByStudentId(studentId);
-        }
-        return leaderboardRepo.findAll();
+        return enrichLeaderboard(result);
     }
 
-    // Lấy chi tiết một dòng xếp hạng theo id
+    // Lấy chi tiết một dòng xếp hạng theo id kèm tên/email sinh viên từ auth-user-service
     public ExamLeaderboard getLeaderboardEntry(Long id) {
-        return leaderboardRepo.findById(id)
+        ExamLeaderboard entry = leaderboardRepo.findById(id)
                 .orElseThrow(() -> new ExamApiException(HttpStatus.NOT_FOUND, "Không tìm thấy mục xếp hạng id=" + id));
+        enrichLeaderboard(List.of(entry));
+        return entry;
     }
 
     // Tạo bản ghi điểm cao nhất mới trên bảng xếp hạng (chỉ TEACHER/ADMIN)
@@ -243,5 +254,27 @@ public class ExamInsightsService {
         if (accuracyRate != null && (accuracyRate.compareTo(BigDecimal.ZERO) < 0 || accuracyRate.compareTo(new BigDecimal("100")) > 0)) {
             throw new ExamApiException(HttpStatus.BAD_REQUEST, "accuracyRate phải nằm trong khoảng từ 0 đến 100.");
         }
+    }
+
+    // Ghép tên, email và ảnh đại diện sinh viên từ auth-user-service vào bảng xếp hạng
+    private List<ExamLeaderboard> enrichLeaderboard(List<ExamLeaderboard> entries) {
+        if (entries == null || entries.isEmpty()) {
+            return entries;
+        }
+        List<Long> studentIds = entries.stream()
+                .map(ExamLeaderboard::getStudentId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        Map<Long, UserSummaryDto> users = authClient.getUsersByIds(studentIds);
+        for (ExamLeaderboard entry : entries) {
+            UserSummaryDto student = users.get(entry.getStudentId());
+            if (student != null) {
+                entry.setStudentName(student.fullName());
+                entry.setStudentEmail(student.email());
+                entry.setStudentAvatarUrl(student.avatarUrl());
+            }
+        }
+        return entries;
     }
 }

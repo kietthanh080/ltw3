@@ -3,12 +3,15 @@ package vn.edu.ltw3.learning.service;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import vn.edu.ltw3.learning.client.AuthServiceClient;
 import vn.edu.ltw3.learning.config.AuthContext;
 import vn.edu.ltw3.learning.config.AuthPrincipal;
 import vn.edu.ltw3.learning.config.LearningApiException;
@@ -18,6 +21,7 @@ import vn.edu.ltw3.learning.dto.CompleteLessonResponse;
 import vn.edu.ltw3.learning.dto.JoinClassroomRequest;
 import vn.edu.ltw3.learning.dto.SectionWithLessonsResponse;
 import vn.edu.ltw3.learning.dto.UpdateMemberStatusRequest;
+import vn.edu.ltw3.learning.dto.UserSummaryDto;
 import vn.edu.ltw3.learning.entity.*;
 import vn.edu.ltw3.learning.repository.*;
 
@@ -33,6 +37,7 @@ public class ClassroomFlowService {
     private final LessonProgressRepository progressRepo;
     private final ClassScheduleRepository scheduleRepo;
     private final ClassroomAssignmentRepository assignmentRepo;
+    private final AuthServiceClient authClient;
 
     public ClassroomFlowService(
             SubjectRepository subjectRepo,
@@ -42,7 +47,8 @@ public class ClassroomFlowService {
             LessonRepository lessonRepo,
             LessonProgressRepository progressRepo,
             ClassScheduleRepository scheduleRepo,
-            ClassroomAssignmentRepository assignmentRepo
+            ClassroomAssignmentRepository assignmentRepo,
+            AuthServiceClient authClient
     ) {
         this.subjectRepo = subjectRepo;
         this.classroomRepo = classroomRepo;
@@ -52,6 +58,7 @@ public class ClassroomFlowService {
         this.progressRepo = progressRepo;
         this.scheduleRepo = scheduleRepo;
         this.assignmentRepo = assignmentRepo;
+        this.authClient = authClient;
     }
 
     // Sinh viên gửi yêu cầu tham gia lớp bằng mã joinCode (tạo bản ghi classroom_members trạng thái PENDING)
@@ -178,7 +185,35 @@ public class ClassroomFlowService {
 
         List<ClassSchedule> schedules = scheduleRepo.findByClassroomIdOrderByScheduleDateAscStartTimeAsc(classroomId);
         List<ClassroomAssignment> assignments = assignmentRepo.findByClassroomId(classroomId);
+        List<ClassroomMember> members = memberRepo.findByClassroomId(classroomId);
 
-        return new ClassroomOverviewResponse(classroom, subject, approvedCount, sectionTree, schedules, assignments);
+        // Gọi một lượt batch sang auth-user-service để lấy cả thông tin giảng viên và danh sách sinh viên trong lớp
+        Set<Long> userIds = new LinkedHashSet<>();
+        if (classroom.getTeacherId() != null) {
+            userIds.add(classroom.getTeacherId());
+        }
+        for (ClassroomMember member : members) {
+            if (member.getStudentId() != null) {
+                userIds.add(member.getStudentId());
+            }
+        }
+        Map<Long, UserSummaryDto> users = authClient.getUsersByIds(userIds);
+
+        UserSummaryDto teacher = users.get(classroom.getTeacherId());
+        if (teacher != null) {
+            classroom.setTeacherName(teacher.fullName());
+            classroom.setTeacherEmail(teacher.email());
+        }
+        for (ClassroomMember member : members) {
+            UserSummaryDto student = users.get(member.getStudentId());
+            if (student != null) {
+                member.setStudentName(student.fullName());
+                member.setStudentEmail(student.email());
+                member.setStudentAvatarUrl(student.avatarUrl());
+            }
+        }
+
+        return new ClassroomOverviewResponse(
+                classroom, subject, approvedCount, sectionTree, schedules, assignments, teacher, members);
     }
 }

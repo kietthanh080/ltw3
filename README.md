@@ -85,6 +85,22 @@ Mỗi nhóm tài nguyên bên dưới đều hỗ trợ chuẩn REST (`GET`, `GE
   - `POST /api/mock-exams/review-wrong` — tạo nhanh đề ôn tập từ danh sách câu làm sai của sinh viên.
   - `PATCH /api/notifications/read-all` — đánh dấu đã đọc toàn bộ thông báo của user hiện tại.
 
+### Giao tiếp nối chéo giữa 3 service (`RestClient` — Giai đoạn 3)
+
+3 service gọi qua lại qua các endpoint nội bộ `/internal/**` (xác thực bằng header `X-Internal-Service-Key`):
+
+- **`auth-user-service` (`8081`)**: `GET /internal/users/{id}`, `GET /internal/users/batch?ids=...`.
+- **`classroom-learning-service` (`8082`)**:
+  - `GET /internal/classrooms/{classroomId}/members/{studentId}/approved` (cho `exam-service` kiểm tra quyền thi).
+  - Gọi `8081`: tự ghép `teacherName`/`teacherEmail` vào `/api/classrooms`, `studentName`/`studentEmail`/`studentAvatarUrl` vào `/api/classroom-members`, và trả kèm `teacher` + `members` trong `/api/classrooms/{id}/overview`.
+  - Gọi `8083`: khi tạo/sửa `classroom_assignments`, kiểm tra `mockExamId` tồn tại và tự động bắn thông báo `ASSIGNMENT` cho các sinh viên `APPROVED` trong lớp.
+- **`exam-service` (`8083`)**:
+  - `GET /internal/exams/mock-exams/{id}`, `POST /internal/exams/notifications/bulk`.
+  - Gọi `8082`: khi sinh viên gọi `POST /api/exam-attempts/start` cho lịch thi có `classroomId`, chặn `403` nếu sinh viên chưa `APPROVED`.
+  - Gọi `8081`: tự ghép `studentName`/`studentEmail`/`studentAvatarUrl` vào `/api/leaderboard`.
+
+Biến môi trường cấu hình (đã có giá trị mặc định cho máy local): `INTERNAL_API_KEY`, `AUTH_SERVICE_URL` (`http://localhost:8081`), `LEARNING_SERVICE_URL` (`http://localhost:8082`), `EXAM_SERVICE_URL` (`http://localhost:8083`).
+
 ## Bảo mật & Phân quyền (JWT + RBAC)
 
 - **Public endpoints** (không cần token): `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/refresh`, `POST /api/auth/logout`.

@@ -11,6 +11,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
+import vn.edu.ltw3.exam.client.LearningServiceClient;
 import vn.edu.ltw3.exam.config.AuthContext;
 import vn.edu.ltw3.exam.config.AuthPrincipal;
 import vn.edu.ltw3.exam.config.ExamApiException;
@@ -33,6 +34,7 @@ public class ExamFlowService {
     private final UserTopicStatRepository topicStatRepo;
     private final NotificationRepository notificationRepo;
     private final ObjectMapper objectMapper;
+    private final LearningServiceClient learningClient;
 
     public ExamFlowService(
             QuestionRepository questionRepo,
@@ -45,7 +47,8 @@ public class ExamFlowService {
             ExamLeaderboardRepository leaderboardRepo,
             UserTopicStatRepository topicStatRepo,
             NotificationRepository notificationRepo,
-            ObjectMapper objectMapper
+            ObjectMapper objectMapper,
+            LearningServiceClient learningClient
     ) {
         this.questionRepo = questionRepo;
         this.mockExamRepo = mockExamRepo;
@@ -58,6 +61,7 @@ public class ExamFlowService {
         this.topicStatRepo = topicStatRepo;
         this.notificationRepo = notificationRepo;
         this.objectMapper = objectMapper;
+        this.learningClient = learningClient;
     }
 
     // Bắt đầu hoặc khôi phục lượt thi đang làm dở (đồng thời lọc bỏ cờ đáp án đúng khỏi optionsJson)
@@ -79,6 +83,19 @@ public class ExamFlowService {
             }
             if (schedule.getStatus() != ExamScheduleStatus.ONGOING) {
                 throw new ExamApiException(HttpStatus.BAD_REQUEST, "Lịch thi hiện không ở trạng thái ONGOING.");
+            }
+            // Kiểm tra sinh viên đã được APPROVED trong lớp học tương ứng bên classroom-learning-service hay chưa
+            if (schedule.getClassroomId() != null && !actor.isTeacherOrAdmin()) {
+                MembershipCheckDto membership = learningClient.checkStudentApproved(
+                        schedule.getClassroomId(), actor.userId());
+                if (membership == null || !membership.approved()) {
+                    String status = membership != null ? membership.status() : "UNKNOWN";
+                    throw new ExamApiException(
+                            HttpStatus.FORBIDDEN,
+                            "Bạn chưa được duyệt (APPROVED) vào lớp học id=" + schedule.getClassroomId()
+                                    + " nên không thể tham gia lịch thi này (trạng thái: " + status + ")."
+                    );
+                }
             }
             long usedAttempts = attemptRepo.countByStudentIdAndScheduleId(actor.userId(), schedule.getId());
             if (usedAttempts >= schedule.getMaxAttempts()) {
