@@ -50,12 +50,12 @@ foreach ($svc in $services) {
     Start-Process powershell -ArgumentList "-NoExit", "-Command", $cmd
 }
 
-Write-Host "=== 3. Kiem tra Giao dien Quan tri (port 3000) ===" -ForegroundColor Cyan
+Write-Host "=== 3. Kiem tra Giao dien Quan tri React + Vite (port 3000) ===" -ForegroundColor Cyan
 if (Test-PortListening 3000) {
     Write-Host "  [OK] Admin UI da chay san tai http://localhost:3000" -ForegroundColor Green
 } else {
-    Write-Host "  [START] Mo cua so chay Admin UI tai http://localhost:3000..." -ForegroundColor Yellow
-    $uiCmd = "Set-Location '$RepoRoot'; node frontend/admin/server.mjs"
+    Write-Host "  [START] Mo cua so chay Admin UI (npm run dev) tai http://localhost:3000..." -ForegroundColor Yellow
+    $uiCmd = "Set-Location '$RepoRoot\frontend\admin'; npm run dev"
     Start-Process powershell -ArgumentList "-NoExit", "-Command", $uiCmd
 }
 
